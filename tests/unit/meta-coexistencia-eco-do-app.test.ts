@@ -236,7 +236,13 @@ describe("ingestão do eco", () => {
       expect.objectContaining({ conversationId: "conversation-1", direction: "outbound" }),
     ]);
     expect(estado.pausas).toEqual([
-      { organizationId: "org-1", conversationId: "conversation-1", canal: "meta" },
+      {
+        organizationId: "org-1",
+        conversationId: "conversation-1",
+        canal: "meta",
+        // #534: o chamador TEM de entregar o aviso da pausa não gravada.
+        avisar: expect.any(Function),
+      },
     ]);
     expect(estado.auditorias).toEqual([
       expect.objectContaining({ action: "message.sent", organizationId: "org-1" }),
@@ -314,7 +320,7 @@ describe("a rota do webhook oficial entrega o eco à ingestão", () => {
     );
     const res = await POST(
       {
-        text: async () => cru,
+        body: new Response(cru).body,
         headers: new Headers({
           "x-hub-signature-256": `sha256=${createHmac("sha256", segredo).update(cru, "utf8").digest("hex")}`,
         }),

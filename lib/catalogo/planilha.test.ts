@@ -241,3 +241,80 @@ describe("lerPlanilha — planilha em espanhol", () => {
     );
   });
 });
+
+/**
+ * QUEM NOMEIA GANHA DE QUEM DESCREVE — e a coluna que descreve vira a DESCRIÇÃO.
+ *
+ * `descricao`/`descripcion` sozinhas nomeiam o produto (casos acima). Ao lado
+ * de uma coluna que nomeia, as duas disputavam o posto de nome e o vencedor
+ * era a ordem das colunas: com a descrição primeiro, TODO produto entrava com
+ * o texto longo no título, sem erro nenhum na tela. E o texto da descrição,
+ * que é o que o atendente de IA conta ao cliente, não entrava em lugar nenhum.
+ */
+describe("lerPlanilha — a coluna de descrição ao lado da de nome", () => {
+  it.each([
+    ["nome;descricao;preco", "Massageador;Com calor e 3 velocidades;350,00"],
+    ["descricao;nome;preco", "Com calor e 3 velocidades;Massageador;350,00"],
+    ["Descrição;Produto;Preço", "Com calor e 3 velocidades;Massageador;350,00"],
+  ])("%s: o nome é o nome, a descrição é a descrição", (cabecalho, linha) => {
+    const r = lerPlanilha(`${cabecalho}\n${linha}\n`);
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]).toMatchObject({ nome: "Massageador", descricao: "Com calor e 3 velocidades" });
+    expect(r.colunasIgnoradas).toEqual([]);
+  });
+
+  it.each([
+    ["nombre;descripcion;precio", "Masajeador;Con calor y 3 velocidades;350,00"],
+    ["descripcion;nombre;precio", "Con calor y 3 velocidades;Masajeador;350,00"],
+  ])("em espanhol, %s: o mesmo, em qualquer ordem", (cabecalho, linha) => {
+    const r = lerPlanilha(`${cabecalho}\n${linha}\n`);
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]).toMatchObject({ nome: "Masajeador", descricao: "Con calor y 3 velocidades" });
+  });
+
+  it("célula de descrição vazia não carrega `descricao` — a gravada na tela fica", () => {
+    const r = lerPlanilha("nome;descricao;preco\nMassageador;;350,00\n");
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]).not.toHaveProperty("descricao");
+  });
+
+  it("planilha sem coluna de descrição não fala de descrição", () => {
+    const r = lerPlanilha("nome;preco\nMassageador;350,00\n");
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]).not.toHaveProperty("descricao");
+  });
+
+  it("duas colunas que nomeiam: não há regra a aplicar, a primeira segue valendo", () => {
+    const r = lerPlanilha("nome;produto;preco\nMassageador;Outro;350,00\n");
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]).toMatchObject({ nome: "Massageador" });
+    expect(r.produtos[0]).not.toHaveProperty("descricao");
+  });
+
+  it("a descrição cabe no teto do schema do produto (2000)", () => {
+    const r = lerPlanilha(`nome;descricao;preco\nMassageador;${"a".repeat(2500)};350,00\n`);
+    if ("erro" in r) throw new Error(r.erro);
+    expect(r.produtos[0]!.descricao).toHaveLength(2000);
+  });
+});
+
+describe("lerPlanilha — o número da linha é o do arquivo", () => {
+  it("linha em branco no meio não desloca o número do erro nem o do produto", () => {
+    const resultado = lerPlanilha(
+      ["codigo;nome;preco", "A1;Café;12,00", "", ";;", "A2;Chá;abc", "a1;Café moído;15,00", "A3;Leite;5,00"].join("\n"),
+    );
+    if ("erro" in resultado) throw new Error(`planilha recusada: ${resultado.erro}`);
+    expect(resultado.produtos.map((p) => [p.linha, p.codigo])).toEqual([
+      [2, "A1"],
+      [7, "A3"],
+    ]);
+    expect(resultado.erros.map((e) => e.linha)).toEqual([5, 6]);
+    expect(resultado.erros[1]!.motivo).toContain("já está na linha 2");
+  });
+
+  it("linhas em branco antes do cabeçalho também contam", () => {
+    const resultado = lerPlanilha("\n;;\ncodigo;nome;preco\nA1;Café;abc\n");
+    if ("erro" in resultado) throw new Error(`planilha recusada: ${resultado.erro}`);
+    expect(resultado.erros.map((e) => e.linha)).toEqual([4]);
+  });
+});

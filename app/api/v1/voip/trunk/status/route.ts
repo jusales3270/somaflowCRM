@@ -2,7 +2,7 @@
  * GET /api/v1/voip/trunk/status — o tronco SIP da organização ativa está
  * conectado? (manager+)
  *
- * Responde com UM estado (`estadoDoTronco`, em `lib/voip/tronco-da-organizacao.ts`)
+ * Responde com UM estado (`estadoDoTronco`, em `lib/voip/sincronizar-tronco.ts`)
  * e os sinais que o produziram: a tela diz "Conectado", "O provedor recusou o
  * usuário ou a senha", "O provedor não responde"… em vez de a ligação falhar em
  * silêncio. Só leitura; nada de segredo na resposta.
@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { ok } from "@/lib/api/wrappers";
 import { requireRole } from "@/lib/auth/require-role";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { estadoDoTronco, sinaisDoTronco } from "@/lib/voip/tronco-da-organizacao";
+import { estadoDoTronco, sinaisDoTronco } from "@/lib/voip/sincronizar-tronco";
 
 export const dynamic = "force-dynamic";
 

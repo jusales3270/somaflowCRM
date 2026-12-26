@@ -22,7 +22,7 @@ import { requireRole } from "@/lib/auth/require-role";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { guardarTrunk } from "@/lib/voip/guardar-trunk";
-import { sincronizarTronco } from "@/lib/voip/tronco-da-organizacao";
+import { sincronizarTronco } from "@/lib/voip/sincronizar-tronco";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";

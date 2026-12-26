@@ -135,13 +135,26 @@ Se você quer rodar o app o mais rápido possível com o mínimo viável:
 
 **O que é:** Backend-as-a-service. Aqui mora seu Postgres, autenticação, storage de mídia e realtime. Sem isso, nada funciona. **Free tier:** 500MB DB + 1GB storage + 50k MAU. Suficiente pra dev e protótipos.
 
+> **Bateu no teto?** O que cada cota faz quando estoura (o que aparece na tela e no log), como medir no painel e as saídas em ordem de custo — limpar, subir de plano, autohospedar — estão no runbook [`runbooks/custo-e-cota-do-supabase.md`](runbooks/custo-e-cota-do-supabase.md), seção 0.
+
+> **Vai instalar em produção na sua própria VPS?** Os passos abaixo criam o projeto no Supabase
+> Cloud. O outro caminho é o Supabase self-hosted na **mesma VPS** do CRM, com o
+> `hostgator-setup-kit/install-single-server.sh`: o instalador gera as chaves locais, sobe o
+> Supabase, aplica o `supabase/baseline.sql` e grava no `.env` do CRM `SINGLE_SERVER=1`,
+> `NEXT_PUBLIC_SUPABASE_URL=https://<domínio>` e a `SUPABASE_DB_URL` do container `supabase-db` —
+> não há projeto no dashboard nem Session pooler para copiar. Pede 4 GB de RAM no mínimo (8
+> recomendados) e uns 40 GB de disco, e é só para instalação nova: o guia está em
+> [`../.agents/skills/deskcomm-instalar/references/supabase-local.md`](../.agents/skills/deskcomm-instalar/references/supabase-local.md),
+> e quem já roda no Supabase Cloud migra com
+> [`runbooks/migrar-para-supabase-local.md`](runbooks/migrar-para-supabase-local.md).
+
 ### Passo a passo
 
 1. Acesse <https://supabase.com> → **Start your project** → faça login com GitHub.
 2. No dashboard, clique **New project**.
    - **Name:** `deskcomm-dev` (ou o que quiser).
    - **Database password:** clique no ícone de dado pra gerar. **Salve essa senha num gerenciador (1Password, Bitwarden)** — você vai precisar pra rodar migrations e nunca verá ela de novo no dashboard.
-   - **Region:** `South America (São Paulo)` — latência mínima pro Brasil.
+   - **Region:** a **mais próxima da VPS onde o CRM roda** — VPS no Brasil → `South America (São Paulo)`; VPS nos EUA ou na Europa → a região do Supabase mais perto dela (`us-east-1`, `eu-central-1`). Cada tela e cada turno do agente fazem várias consultas ao banco, e cada ida e volta atravessa a distância entre os dois: banco num continente e app em outro somam dezenas de milissegundos por consulta, em toda página. **A região não muda depois de criado o projeto** — trocar exige criar outro projeto e migrar os dados.
    - **Pricing plan:** Free.
 3. Clique **Create new project**. Aguarde ~2 minutos enquanto provisiona.
 4. Quando carregar, vá em **Project Settings** (engrenagem no menu lateral) → **API**.
@@ -231,7 +244,7 @@ No menu lateral → **Storage** → **New bucket**:
 
 ## 3. WAHA — WhatsApp
 
-**O que é:** Servidor que se conecta ao WhatsApp e expõe API HTTP. O instalador fixa a imagem NOWEB por arquitetura: `devlikeapro/waha:latest-2026.7.2` em x86 e `devlikeapro/waha:noweb-arm-2026.7.2` em ARM64. A prova local desta versão criou duas sessões CORE simultâneas até `SCAN_QR_CODE`; não houve pairing nem envio real. Versão/engine e pós-condição da operação determinam a compatibilidade; o tier sozinho não bloqueia um segundo número.
+**O que é:** Servidor que se conecta ao WhatsApp e expõe API HTTP. O instalador fixa a imagem NOWEB por arquitetura: `devlikeapro/waha:latest-2026.11.1` em x86 e `devlikeapro/waha:noweb-arm-2026.11.1` em ARM64, e o compose liga `WAHA_NOWEB_WA_VERSION=auto-web` para o WAHA usar a versão atual do WhatsApp Web (quem precisar fixar uma versão põe `WAHA_NOWEB_WA_VERSION=2.3000.x` no `.env`). A prova local no 2026.7.2 criou duas sessões CORE simultâneas até `SCAN_QR_CODE`; não houve pairing nem envio real. Versão/engine e pós-condição da operação determinam a compatibilidade; o tier sozinho não bloqueia um segundo número.
 
 ### Passo 1 — gerar a API key (plaintext + hash)
 
@@ -342,9 +355,24 @@ ANTHROPIC_API_KEY=sk-ant-api03-...
 
 ## 5. OpenAI ou OpenRouter — embeddings do RAG
 
+**Só tem a chave da Anthropic?** Ela cobre a conversa e o acervo em **Leitura direta**, sem nenhuma chave desta seção. O que fica de fora é a **Busca por assunto** (o modo padrão) e ouvir os áudios do cliente.
+
+- **Leitura direta:** o agente lê as perguntas e respostas, o texto colado e o arquivo guardado com a mesma chave da conversa, sem preparar o material. Para ligar: **IA → Agentes**, abra o agente, marque o material e, em **Como ele consulta esse material**, escolha **Leitura direta**. Conversas anteriores e catálogo da loja só existem no índice, então continuam precisando da chave de embedding.
+- **Busca por assunto:** precisa de uma chave de embedding, como descrito abaixo.
+
 O acervo usa `openai/text-embedding-3-small` com 1536 dimensões para indexar e buscar. A chave pode vir da OpenAI ou da OpenRouter; não troque o modelo só de um lado, porque o agente deixaria de encontrar o material.
 
-Cadastre a chave em **IA → Credenciais** ou no próprio acervo, escolhendo o provedor. Também é possível definir `OPENAI_API_KEY` ou `OPENROUTER_API_KEY` na instalação. A OpenAI vem primeiro: a chave OpenRouter só é usada quando não há chave OpenAI (da organização ou da instalação) nem gateway de IA configurado. Assim, quem já indexava com a OpenAI continua com ela depois de cadastrar a OpenRouter para a conversa. Entre as duas OpenRouter, a da organização vence a da instalação. A chave OpenAI continua sendo necessária para transcrever áudio, mesmo que o acervo use OpenRouter.
+Cadastre a chave em **IA → Credenciais** ou no próprio acervo, escolhendo o provedor. Também é possível definir `OPENAI_API_KEY` ou `OPENROUTER_API_KEY` na instalação. A OpenAI vem primeiro: a chave OpenRouter só é usada quando não há chave OpenAI (da organização ou da instalação) nem gateway de IA configurado. Assim, quem já indexava com a OpenAI continua com ela depois de cadastrar a OpenRouter para a conversa. Entre as duas OpenRouter, a da organização vence a da instalação.
+
+**Áudio do cliente.** A chave da OpenAI é o caminho mais comum, mas não o único. O sistema usa o primeiro destes que estiver disponível:
+
+1. O serviço escolhido em **IA → Provedores**, no ponto **Ouvir o áudio do cliente**: ElevenLabs (Scribe) ou um serviço compatível com OpenAI, com a chave da organização.
+2. O serviço de transcrição da instalação (`TRANSCRIPTION_API_KEY` e `TRANSCRIPTION_BASE_URL` no `.env`).
+3. A chave da OpenAI, da organização ou da instalação.
+4. A OpenRouter, quando ela é o provedor da conversa.
+5. O próprio modelo da conversa, quando ele aceita áudio (por exemplo, o Gemini).
+
+Os modelos da Anthropic não ouvem áudio: com a conversa ligada direto na Anthropic, é preciso um dos três primeiros. O cartão **Ouvir o áudio do cliente** mostra qual caminho está valendo.
 
 ---
 
@@ -443,7 +471,7 @@ RESEND_FROM_EMAIL=onboarding@resend.dev
 
 ## 8. Nuvemshop — integração e-commerce
 
-**O que é:** Plataforma de e-commerce brasileira. Nossa integração OAuth importa pedidos, produtos, clientes pro CRM.
+**O que é:** Plataforma de e-commerce brasileira. Nossa integração OAuth importa pedidos e clientes, e indexa os produtos na base de conhecimento do agente, na fonte **"Catálogo de produtos"** (Agente de IA › Conhecimento — `/app/ai/knowledge/sources`). Os produtos **não** aparecem em CRM › Produtos: essa tela lê `catalog_products`, que só recebe cadastro manual ou planilha. A própria tela da integração mostra o estado dessa fonte — trechos preparados, último preparo e o erro, se houver — com o atalho **"Preparar de novo"**.
 
 > ℹ️ **Pode pular em dev.** Se essas vars ficarem vazias, a UI mostra "Integração não configurada" e você toca o resto do app normal.
 
@@ -545,6 +573,8 @@ NEXT_PUBLIC_ADMIN_URL=http://localhost:3000
 # 2026-08-25, junto com a chegada do laço de verdade no worker.
 EVENT_LOG_DRAIN_INTERVAL_MS=2000
 EVENT_LOG_DRAIN_IDLE_INTERVAL_MS=10000
+EVENT_LOG_DRAIN_IDLE_MAX_INTERVAL_MS=30000
+EVENT_LOG_DRAIN_STALE_SWEEP_MS=60000
 EVENT_LOG_DRAIN_BATCH_SIZE=50
 ```
 

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAssignableMembers } from "@/hooks/inbox/useAssignableMembers";
 import { useT } from "@/hooks/i18n/useT";
 import { ArrowRight, Archive, Check, Pause, Robot, X } from "@/lib/ui/icons";
+import { rotuloDoMembro } from "@/lib/users/rotulo-do-atendente";
 
 interface Props {
   /** Quantas conversas estão marcadas. Zero = a barra não existe. */
@@ -44,6 +45,12 @@ interface Props {
   /** Abre o diálogo de destino e devolve `(to_user_id, reason)`. */
   onTransferir: (toUserId: string, reason?: string) => void;
   onLimpar: () => void;
+  /**
+   * O "Etiquetar" (`EtiquetarConversasEmLote`), ao lado de "Marcar como lida".
+   * Vem montado de fora porque a etiqueta é do contato: quem conhece os
+   * contatos das conversas marcadas é a Inbox, e a barra continua só delegando.
+   */
+  etiquetar?: ReactNode;
 }
 
 /**
@@ -72,6 +79,7 @@ export function BarraDeAcoesEmLote({
   onDevolverAoAutomatico,
   onTransferir,
   onLimpar,
+  etiquetar,
 }: Props) {
   const t = useT();
   const [transferirAberto, setTransferirAberto] = useState(false);
@@ -123,6 +131,7 @@ export function BarraDeAcoesEmLote({
       >
         {t("Marcar como lida")}
       </Button>
+      {etiquetar}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size="sm" variant="outline" disabled={pendente}>
@@ -201,7 +210,7 @@ export function BarraDeAcoesEmLote({
                 <SelectContent>
                   {lista.map((m) => (
                     <SelectItem key={m.user_id} value={m.user_id}>
-                      {m.full_name ?? m.user_id}
+                      {rotuloDoMembro(m, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>

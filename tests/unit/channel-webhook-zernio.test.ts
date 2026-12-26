@@ -101,9 +101,9 @@ describe("parse — o que ACEITA", () => {
 
   it("descarta anexo sem url em vez de guardar entrada quebrada", () => {
     const r = parseZernioInbound(
-      payload({}, { attachments: [{ type: "image", url: "https://x/1" }, { type: "image" }, null] }),
+      payload({}, { attachments: [{ type: "image", url: "https://zernio.com/api/v1/whatsapp/media/abc123" }, { type: "image" }, null] }),
     );
-    expect(r?.attachments).toEqual([{ type: "image", url: "https://x/1" }]);
+    expect(r?.attachments).toEqual([{ type: "image", url: "https://zernio.com/api/v1/whatsapp/media/abc123" }]);
   });
 });
 
@@ -219,6 +219,48 @@ describe("clique em anúncio (Clique para o WhatsApp)", () => {
 
   it("mensagem que não veio de anúncio segue sem referral", () => {
     expect(parseZernioInbound(payload({ metadata: {} }))?.referral).toBeNull();
+  });
+});
+
+describe("pino de localização — as coordenadas vêm no webhook", () => {
+  // A FORMA medida em 27/10/2026 no log de entregas do provedor (30 dias, 50
+  // pinos): `metadata.location` no nível do EVENTO, ao lado do `referral`, com
+  // `latitude`/`longitude` numéricos — 43 só com eles, 7 também com `name` e
+  // `address`. Valores públicos aqui, nunca o pino de um cliente.
+  const pino = (location: unknown, texto = "📍 Location") =>
+    payload({ metadata: { location } }, { text: texto });
+
+  it("⭐ lê latitude e longitude de metadata.location", () => {
+    const r = parseZernioInbound(pino({ latitude: -23.5855, longitude: -46.6094 }));
+    expect(r?.location).toEqual({ latitude: -23.5855, longitude: -46.6094 });
+  });
+
+  it("lugar com nome: nome e endereço viram `nome` e `endereco`", () => {
+    const r = parseZernioInbound(
+      pino({ latitude: -23.5855, longitude: -46.6094, name: "Museu do Ipiranga", address: "Ipiranga, São Paulo, SP" }, "📍 Museu do Ipiranga"),
+    );
+    expect(r?.location).toEqual({
+      latitude: -23.5855,
+      longitude: -46.6094,
+      nome: "Museu do Ipiranga",
+      endereco: "Ipiranga, São Paulo, SP",
+    });
+  });
+
+  it("o eco de saída com o pino em message.metadata também é lido", () => {
+    const r = parseZernioInbound(
+      payload({ event: "message.sent" }, { direction: "outgoing", metadata: { location: { latitude: 1.5, longitude: 2.5 } } }),
+    );
+    expect(r?.location).toEqual({ latitude: 1.5, longitude: 2.5 });
+  });
+
+  it("sem pino, sem coordenadas inválidas e sem evento de desfecho: a chave nem aparece", () => {
+    expect(parseZernioInbound(payload())).not.toHaveProperty("location");
+    expect(parseZernioInbound(pino({ latitude: 0, longitude: 0 }))).not.toHaveProperty("location");
+    expect(parseZernioInbound(pino({ latitude: "x", longitude: null }))).not.toHaveProperty("location");
+    expect(
+      parseZernioInbound(payload({ event: "message.delivered", metadata: { location: { latitude: 1, longitude: 2 } } })),
+    ).not.toHaveProperty("location");
   });
 });
 

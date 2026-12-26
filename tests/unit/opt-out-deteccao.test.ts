@@ -16,7 +16,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { comecaComPalavraDeSaida, ehOptOutProvavel, ehPedidoDeOptOut } from "@/lib/opt-out/deteccao";
+import {
+  comecaComPalavraDeSaida,
+  ehOptOutProvavel,
+  ehPedidoDeOptOut,
+  semAssinaturaDaAtendente,
+} from "@/lib/opt-out/deteccao";
 
 /** Pedidos de descadastro que PRECISAM ser respeitados (bloqueiam o contato). */
 const PEDE_PARA_SAIR = [
@@ -29,6 +34,23 @@ const PEDE_PARA_SAIR = [
   "unsubscribe",
   "descadastrar",
   "pode parar de mandar mensagem",
+  // #6807 — forma positiva da frase que a issue trouxe como negativa: a
+  // guarda de negação/sujeito não pode afrouxar este pedido.
+  "Para de mandar mensagem",
+  // #6807 — "não" SEM sujeito de 3ª pessoa antes de "para de" é o pedido: no
+  // WhatsApp quase ninguém põe a vírgula depois do "não". Uma guarda que olhava
+  // só a palavra "não" deixava todas estas sem bloquear e sem escalar.
+  "Não para de me mandar mensagem por favor",
+  "nao para de mandar msg",
+  "nao para de mandar isso",
+  "nao para de me enviar mensagem, ja pedi",
+  "Você não para de me mandar mensagem",
+  "Por que você não para de me mandar mensagem?",
+  "vc nao para de mandar mensagem, que saco",
+  "Por favor, não para de mandar mensagem",
+  "voces nao para de mandar msg",
+  "o senhor nao para de me mandar mensagem",
+  "para de me mandar, não quero",
   "para de me mandar isso",
   "pare de me enviar essas mensagens",
   "quero parar de receber",
@@ -45,7 +67,10 @@ const PEDE_PARA_SAIR = [
   // comunicativos, não apaga o padrão inteiro.
   "pare de mandar essas fotos",
   "quero sair da lista",
-  "quero cancelar a inscrição",
+  // `quero cancelar a inscrição` saiu daqui na #4579: sem objeto de
+  // comunicação, a frase é a matrícula de um curso ou a inscrição num concurso
+  // e agora ESCALA sem bloquear — o caso vive em
+  // `tests/unit/opt-out-cancelar-sozinho-e-compra.test.ts`.
   "me descadastra aí",
   // ─── Formas que passavam batido (medido por @deskcommopp4s-cmd, #1607) ─────
   //
@@ -471,6 +496,113 @@ const SUSCRIPCION_ESCALA_SEM_BLOQUEAR = [
   "necesito cancelar mi suscripcion, como hago?",
 ];
 
+/**
+ * ─── Negação e relato antes de “parar de” SEGUEM bloqueando (#6807) ─────────
+ *
+ * "Esse cliente não para de mandar mensagem" é relato de quem atende, e bloqueia
+ * quem o escreveu: é o falso positivo do item 1 da #6807, e ele segue aberto.
+ */
+const RELATO_SOBRE_QUEM_E_ATENDIDO_SEGUE_BLOQUEANDO = [
+  // doc 552: não afrouxa a saída em nenhum caminho que hoje bloqueia
+  "Esse cliente não para de mandar mensagem",
+  "esse cliente nao para de entrar em contato",
+  "o paciente nao para de mandar mensagem",
+  "esse lead nao para de ligar",
+];
+
+/**
+ * A MESMA forma é, muitas vezes, queixa contra a própria empresa ("essa loja não
+ * para de me mandar mensagem"), e a forma não separa uma da outra. Ir para o
+ * ambíguo não basta: ele só tem efeito no turno do agente, e sem agente
+ * (pausado, modo externo, resposta de campanha) quem pediu para sair continuaria
+ * recebendo. As frases também rodam pela ingestão, sem agente, em
+ * `tests/unit/pos-entrada-efeitos-do-canal.test.ts`.
+ */
+const QUEIXA_CONTRA_QUEM_ESCREVE_SEGUE_BLOQUEANDO = [
+  "Ele não para de me ligar",
+  "essa loja nao para de me mandar mensagem",
+  "essa empresa nao para de me mandar mensagem, que saco",
+  "sua empresa nao para de me mandar mensagem",
+  "seu robo nao para de mandar msg",
+  "esse bot nao para de me mandar mensagem",
+  "essa ia nao para de me mandar mensagem",
+  "a lia nao para de me mandar mensagem",
+  "a atendente nao para de me ligar",
+  "o vendedor nao para de me ligar",
+  "esse numero nao para de me mandar mensagem",
+  "esse zap nao para de mandar msg",
+  "ela nao para de me mandar msg",
+  "a lia nao para de mandar mensagem",
+  "o vendedor de vcs nao para de ligar",
+  "esse cliente nao para de mandar mensagem pra mim",
+  // pronome solto e família: o cliente diz "ele" do robô; "minha sogra" é ambígua
+  "ele nao para de mandar mensagem",
+  "minha sogra nao para de mandar mensagem",
+  // a mensagem fala do destinatário: é quem recebe se queixando
+  "o cliente nao para de mandar mensagem pra gente",
+  "esse cliente nao para de ligar aqui",
+  "esse cliente nao para de mandar mensagem no meu zap",
+  "o paciente nao para de mandar mensagem pra nós",
+  "esse cliente nao para de mandar mensagem, resolve comigo",
+  "esse lead nao para de ligar, fala conosco",
+  "o cliente nao para de mandar mensagem a gente ja pediu",
+];
+
+/**
+ * ─── Relato de pedido de terceiro SEGUE bloqueando (#6807) ──────────────────
+ *
+ * "O cliente pediu para parar de ligar" é relato; "Meu marido pediu pra parar
+ * de mandar mensagem" é o titular do número pedindo por outra pessoa. A forma
+ * não separa os dois, e a ingestão só bloqueia pelo inequívoco: tirar o relato
+ * do bloqueio seria afrouxar a saída num caminho que hoje bloqueia. Fica como
+ * está até uma decisão de política de opt-out dizer o contrário.
+ */
+const RELATO_DE_TERCEIRO_SEGUE_BLOQUEANDO = [
+  "O cliente pediu para parar de ligar",
+  "Meu marido pediu pra parar de mandar mensagem",
+  "minha mãe pediu para parar de mandar mensagem pra ela",
+  "o dono do numero pediu para parar de mandar mensagem",
+  "a dona do numero pediu pra parar de mandar mensagem",
+  "Pede pra parar de me mandar mensagem",
+  "eu não, mas meu pai quer sair da lista",
+];
+
+describe("negação e relato de terceiro antes de “parar de” seguem bloqueando (#6807)", () => {
+  for (const texto of [
+    ...RELATO_SOBRE_QUEM_E_ATENDIDO_SEGUE_BLOQUEANDO,
+    ...QUEIXA_CONTRA_QUEM_ESCREVE_SEGUE_BLOQUEANDO,
+    ...RELATO_DE_TERCEIRO_SEGUE_BLOQUEANDO,
+  ]) {
+    it(`segue bloqueando: ${texto}`, () => {
+      expect(ehPedidoDeOptOut(texto)).toBe(true);
+    });
+  }
+
+  // Corrida de espaços depois do pedido: o determinante opcional e o espaço
+  // disputavam a mesma corrida, e 50 mil espaços levavam ~1,5 s (texto de fora).
+  it.each([
+    "para de mandar",
+    "nao quero receber mais",
+    "no quiero recibir",
+    "deja de enviarme",
+    "nao me manda mais",
+    "no me mande mas",
+  ])("corrida longa de espaços depois de “%s” termina rápido e bloqueia", (pedido) => {
+    const texto = `${pedido}${" ".repeat(50_000)}x`;
+    const inicio = performance.now();
+    expect(ehPedidoDeOptOut(texto)).toBe(true);
+    expect(performance.now() - inicio).toBeLessThan(500);
+  });
+
+  it("limites declarados, iguais à main", () => {
+    // lacuna antiga: sem "parar de" nem "me", não há pedido inequívoco nem sinal
+    expect(ehOptOutProvavel("ele não quer mais receber")).toBe(false);
+    // falso positivo antigo, do lado conservador: "parar de receber" bloqueia
+    expect(ehPedidoDeOptOut("não quero parar de receber, mas tira minha esposa")).toBe(true);
+    expect(ehPedidoDeOptOut("nao pare de me mandar promoções")).toBe(true);
+  });
+});
+
 describe("cancelar o PLANO escala sem bloquear — a palavra de duas caras (#2886)", () => {
   for (const texto of [...ASSINATURA_ESCALA_SEM_BLOQUEAR, ...SUSCRIPCION_ESCALA_SEM_BLOQUEAR]) {
     it(`escala sem bloquear: ${texto}`, () => {
@@ -487,14 +619,15 @@ describe("cancelar o PLANO escala sem bloquear — a palavra de duas caras (#288
       "sair da lista",
       "dar de baja la suscripcion",
       "quiero dar de baja la suscripcion",
-      "quero cancelar a inscrição",
+      "quero cancelar a inscrição das mensagens",
     ]) {
       expect(ehPedidoDeOptOut(texto), texto).toBe(true);
     }
   });
 
-  it("`cancelar` SOZINHO, sem objeto, continua bloqueando", () => {
-    expect(ehPedidoDeOptOut("cancelar")).toBe(true);
+  it("`cancelar` SOZINHO não bloqueia nem escala — é resposta de menu (#4579)", () => {
+    expect(ehPedidoDeOptOut("cancelar")).toBe(false);
+    expect(ehOptOutProvavel("cancelar")).toBe(false);
   });
 });
 
@@ -623,8 +756,10 @@ describe("ehPedidoDeOptOut — pedido INEQUÍVOCO, o que autoriza bloquear", () 
     expect(ehPedidoDeOptOut("tem como parar a dor?")).toBe(false);
   });
 
-  it("cancelar sozinho sai; cancelar UMA COISA fica", () => {
-    expect(ehPedidoDeOptOut("cancelar")).toBe(true);
+  it("cancelar sozinho não é palavra de saída; cancelar UMA COISA também não", () => {
+    // #4579: no atendimento, "cancelar" sozinho é resposta a um menu — não
+    // descadastro. "quero cancelar o pedido" é a compra, nunca o canal.
+    expect(ehPedidoDeOptOut("cancelar")).toBe(false);
     expect(ehPedidoDeOptOut("quero cancelar o pedido")).toBe(false);
   });
 });
@@ -779,5 +914,199 @@ describe("com objeto de comunicação, `assinatura` BLOQUEIA (#2971)", () => {
       expect(ehPedidoDeOptOut(texto), texto).toBe(false);
       expect(ehOptOutProvavel(texto), texto).toBe(true);
     }
+  });
+});
+
+/**
+ * ─── A ASSINATURA DA ATENDENTE NA PRIMEIRA LINHA (#3078, ajustada no #3158) ──
+ *
+ * O caso do relato: WhatsApp Business com vários atendentes prefixa a
+ * ASSINATURA ao texto, e o "PARAR" chega na SEGUNDA linha:
+ *
+ *   *Amanda Nobre:*
+ *   PARAR
+ *
+ * Com o texto cru, `ehPalavraIsolada` cola as letras ("amandanobreparar") e
+ * nenhuma frase casa — o pedido se perdia, o contato não era bloqueado e a IA
+ * respondia. O recorte tira a assinatura da FRENTE e julga o resto pela MESMA
+ * régua; nada no vocabulário nem no limiar que grava `is_blocked` se move.
+ *
+ * ─── O AJUSTE DO #3158 — as frases medidas pelo mantenedor são CONTROLE ─────
+ *
+ * A primeira versão reconhecia também o rótulo SEM asteriscos (`Nome:`, até 4
+ * palavras) e julgava só o recortado. O mantenedor passou 28 frases pelas duas
+ * versões e 18 resultados mudaram de veredito contra a `main`, nos dois
+ * sentidos. Os grupos (e) a (h) abaixo são EXATAMENTE esses casos, um `it` por
+ * grupo, para que nenhuma das 18 mudanças possa voltar em silêncio:
+ *
+ *   (e) 5 rótulos curtos que passavam a BLOQUEAR: "Consulta de amanhã:",
+ *       "Pedido 123:", "Remédio:", "Dúvida:" e "Sua mensagem:";
+ *   (f) 3 primeiras linhas que SÃO o pedido e deixavam de bloquear;
+ *   (g) os 3 controles dele — nunca bloquearam e continuam não bloqueando;
+ *   (h) o resíduo `*Remédio:*` + `parar?`: limite DECLARADO, não silêncio.
+ *
+ * A régua do ajuste: só o NEGRITO terminado em dois pontos é assinatura, e o
+ * pedido é julgado no texto ORIGINAL **ou** no recortado — basta um bloquear.
+ */
+describe("a assinatura da atendente na primeira linha não esconde o pedido (#3078)", () => {
+  it("(a) o caso do defeito: `*Amanda Nobre:*` + `PARAR` é pedido INEQUÍVOCO", () => {
+    // Este é o caso que fica VERMELHO sem o recorte (ver o PR: sabotagem).
+    expect(ehPedidoDeOptOut("*Amanda Nobre:*\nPARAR")).toBe(true);
+    // ...e também escala, pela mesma razão de sempre (inequívoco ⇒ provável).
+    expect(ehOptOutProvavel("*Amanda Nobre:*\nPARAR")).toBe(true);
+  });
+
+  it("(b) variações da assinatura em NEGRITO — todas reconhecidas", () => {
+    for (const texto of [
+      "*Nome:*\nsair", // nome curto, palavra de saída diferente
+      "*Amanda Nobre*:\nPARAR", // dois pontos FORA dos asteriscos
+      "*Amanda Nobre:*\nnao quero mais receber", // frase de opt-out, não só palavra
+      "*Dra. Amanda Nobre:*\nparar de me mandar mensagem", // ponto de abreviação no nome
+    ]) {
+      expect(ehPedidoDeOptOut(texto), `deveria reconhecer ${JSON.stringify(texto)}`).toBe(true);
+    }
+  });
+
+  it("(b) a marca da assinatura é o NEGRITO: o rótulo sem asteriscos deixa de ser assinatura (#3158)", () => {
+    // Era por aqui que "Consulta de amanhã:" e "Dúvida:" viravam assinatura (o
+    // grupo (e) mede o estrago). O texto original segue sendo julgado: quando o
+    // que vem depois é FRASE de pedido, o grupo (f) bloqueia igual. O que se
+    // perde — declarado — é a PALAVRA SOLTA depois de um rótulo sem a marca.
+    for (const texto of ["Amanda Nobre:\nPARAR", "*Amanda Nobre*\nPARAR"]) {
+      expect(semAssinaturaDaAtendente(texto), `não deve recortar ${JSON.stringify(texto)}`).toBe(texto);
+      expect(ehPedidoDeOptOut(texto), texto).toBe(false);
+      expect(ehOptOutProvavel(texto), texto).toBe(false);
+    }
+  });
+
+  it("(b) controle negativo: assinatura em mensagem que NÃO pede saída segue não sendo pedido", () => {
+    // O recorte não pode virar um "ignore o que vem antes": com a assinatura
+    // removida, o que sobra é atendimento normal — nem bloqueia, nem escala.
+    for (const texto of [
+      "*Amanda Nobre:*\nBom dia, tudo bem?",
+      "Amanda Nobre:\nvocês abrem amanhã?",
+      "*Joana:*\nvou pensar e te falo",
+    ]) {
+      expect(ehPedidoDeOptOut(texto), texto).toBe(false);
+      expect(ehOptOutProvavel(texto), texto).toBe(false);
+    }
+  });
+
+  /**
+   * (e) os 5 que passavam a BLOQUEAR: a forma sem asteriscos lia qualquer
+   * rótulo curto como assinatura, e o resto — a palavra isolada — silenciava a
+   * pessoa para sempre. Num paciente de clínica ou num cliente de loja isso é
+   * falso positivo que ninguém descobre, porque o motivo gravado
+   * (`stop_keyword`) parece legítimo.
+   */
+  it("(e) rótulo curto sem asteriscos NÃO é assinatura — os 5 falsos positivos do #3158", () => {
+    for (const texto of [
+      "Consulta de amanhã:\ncancelar",
+      "Pedido 123:\ncancelar",
+      "Remédio:\nparar?",
+      "Dúvida:\nparar?",
+      "Sua mensagem:\nPARAR",
+    ]) {
+      expect(ehPedidoDeOptOut(texto), `não pode bloquear: ${JSON.stringify(texto)}`).toBe(false);
+      expect(ehOptOutProvavel(texto), `não pode escalar: ${JSON.stringify(texto)}`).toBe(false);
+    }
+  });
+
+  /**
+   * (f) os 3 que DEIXAVAM de bloquear: a primeira linha É o pedido e era
+   * recortada como assinatura, sobrando só "obrigado"/"chato". Aqui o que
+   * decide é o texto ORIGINAL — o pedido mora na própria primeira linha.
+   */
+  it("(f) primeira linha que É o pedido volta a bloquear — os 3 falsos negativos do #3158", () => {
+    for (const texto of [
+      "*Não quero mais receber*\nobrigado",
+      "*Pare de me mandar mensagem*\nchato",
+      "Não quero mais receber:\nobrigado",
+    ]) {
+      expect(ehPedidoDeOptOut(texto), `deve bloquear: ${JSON.stringify(texto)}`).toBe(true);
+      expect(ehOptOutProvavel(texto), texto).toBe(true);
+    }
+  });
+
+  it("(f) o pedido é julgado nos DOIS textos: mesmo com o recorte inocente, o original bloqueia (#3158)", () => {
+    // `obrigado` sozinho não é pedido nenhum; sem olhar o texto ORIGINAL, o
+    // recorte apagaria o pedido que vive na primeira linha em negrito.
+    const texto = "*Não quero mais receber:*\nobrigado";
+    expect(semAssinaturaDaAtendente(texto)).toBe("obrigado");
+    expect(ehPedidoDeOptOut(texto)).toBe(true);
+  });
+
+  /**
+   * (g) Os 3 controles do mantenedor. Nenhum deles bloqueia na `main` nem
+   * antes deste ajuste — e nenhum pode passar a bloquear: o primeiro é a
+   * assinatura real seguida de pergunta de paciente, os dois últimos são
+   * conversa que só CONTÉM a palavra.
+   */
+  it("(g) os 3 controles do mantenedor seguem sem bloquear (#3158)", () => {
+    for (const texto of [
+      "*Amanda Nobre:*\ntem como parar a dor?",
+      "Ana:\nparar o tratamento?",
+      "> PARAR\nnão, quero continuar",
+    ]) {
+      expect(ehPedidoDeOptOut(texto), `não pode bloquear: ${JSON.stringify(texto)}`).toBe(false);
+      expect(ehOptOutProvavel(texto), `não pode escalar: ${JSON.stringify(texto)}`).toBe(false);
+    }
+  });
+
+  /**
+   * (h) O RESÍDUO, declarado. `*Remédio:*` é estruturalmente idêntico a um
+   * nome em negrito (`*Ana:*`): separar os dois exigiria um dicionário de nomes
+   * próprios, e o rótulo que a issue descreve é `*Nome:*`. O ajuste escolhe
+   * manter o bloqueio (perder um pedido de quem assina é o erro caro do
+   * módulo) — e este `it` existe para que a escolha não fique implícita: se
+   * alguém resolver o rótulo, é aqui que o teste muda.
+   */
+  it("(h) LIMITE DECLARADO: `*Remédio:*` + `parar?` segue bloqueando (rótulo em negrito = nome)", () => {
+    expect(ehPedidoDeOptOut("*Remédio:*\nparar?")).toBe(true);
+    // O contraste que mostra o limite: o MESMO rótulo sem os asteriscos não é
+    // assinatura nenhuma, e ali não bloqueia (grupo (e)).
+    expect(ehPedidoDeOptOut("Remédio:\nparar?")).toBe(false);
+  });
+
+  it("(c) pedido SEM assinatura continua reconhecido igual a hoje", () => {
+    for (const texto of ["PARAR", "sair", "nao quero mais receber", "parar de me mandar mensagem"]) {
+      expect(ehPedidoDeOptOut(texto), texto).toBe(true);
+    }
+  });
+
+  it("(d) mensagem legítima de duas linhas não passa a ser pedido", () => {
+    for (const texto of [
+      "Bom dia\nvamos falar amanha",
+      "oi\nqueria saber o preço",
+      "Bom dia:\nvamos falar amanha", // dois pontos no fim, mas a 2ª linha não é pedido
+    ]) {
+      expect(ehPedidoDeOptOut(texto), texto).toBe(false);
+    }
+  });
+
+  it("mensagem de UMA linha só é PRESERVADA — `*PARAR:*` sozinho continua bloqueando", () => {
+    // O limite mais delicado: a "assinatura" é a mensagem INTEIRA. Recortá-la
+    // devolveria vazio e o pedido morreria — por isso o recorte exige texto
+    // DEPOIS da primeira linha.
+    expect(semAssinaturaDaAtendente("*PARAR:*")).toBe("*PARAR:*");
+    expect(ehPedidoDeOptOut("*PARAR:*")).toBe(true);
+    expect(ehPedidoDeOptOut("PARAR:\n")).toBe(true);
+  });
+
+  it("o recorte é puro e devolve o RESTO intacto (não decide nada)", () => {
+    expect(semAssinaturaDaAtendente("*Amanda Nobre:*\nPARAR")).toBe("PARAR");
+    expect(semAssinaturaDaAtendente("*Amanda Nobre*:\nPARAR")).toBe("PARAR");
+    expect(semAssinaturaDaAtendente("*Amanda Nobre:*\nPARAR\npor favor")).toBe("PARAR\npor favor");
+    // não é assinatura (#3158): rótulo sem asteriscos / negrito sem dois pontos
+    expect(semAssinaturaDaAtendente("Amanda Nobre:\nPARAR\npor favor")).toBe(
+      "Amanda Nobre:\nPARAR\npor favor",
+    );
+    expect(semAssinaturaDaAtendente("*Amanda Nobre*\nPARAR")).toBe("*Amanda Nobre*\nPARAR");
+    expect(semAssinaturaDaAtendente("Bom dia\nvamos falar amanha")).toBe("Bom dia\nvamos falar amanha");
+    expect(semAssinaturaDaAtendente("Bom dia, tudo bem:\nsegue o pedido")).toBe(
+      "Bom dia, tudo bem:\nsegue o pedido",
+    );
+    // texto que COMEÇA com dois pontos nunca é assinatura
+    expect(semAssinaturaDaAtendente(": nota\nPARAR")).toBe(": nota\nPARAR");
   });
 });

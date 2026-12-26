@@ -28,6 +28,15 @@
  *
  * O remédio é esperar a revelação terminar, uma vez, aqui — e não `.first()`
  * espalhado, que escolheria às cegas entre a cópia viva e a escondida.
+ *
+ * ⚠️ CLIQUE E REDIRECIONAMENTO NÃO PASSAM POR AQUI. Um clique em link antes da
+ * hidratação vira carga de documento, com a mesma caixa `S:N` — e nenhum método
+ * embrulhado foi chamado (run 50608182233). Depois desse tipo de chegada, escope
+ * o test id de tela em `page.getByRole("main")`: a caixa mora fora do `<main>`.
+ *
+ * A recarga que o PRÓPRIO APP dispara (a troca de idioma) também não passa: quem
+ * a espera com `page.waitForEvent("load")` chama `esperarARevelacao(page)` logo
+ * depois (run 51643256757 da `main`).
  */
 import { test as base, type Page } from "@playwright/test";
 
@@ -111,8 +120,12 @@ const comEspera = new WeakSet<Page>();
  * o teste unit os prova. A #884 nasceu de um método de fora da cobertura:
  * `goBack`. Não embrulhe método à mão aqui: a cerca de
  * `tests/unit/revelacao-cobre-a-navegacao-inteira.test.ts` reprova.
+ *
+ * Exportada para a spec que cria o próprio contexto (`browser.newContext()`):
+ * ele escapa das fixtures abaixo, e o `goto` volta com a cópia do servidor
+ * ainda na caixa `S:` escondida — o mesmo test id 2x, e o modo estrito reprova.
  */
-function esperarARevelacaoNasCargas(page: Page): void {
+export function esperarARevelacaoNasCargas(page: Page): void {
   if (comEspera.has(page)) return;
   comEspera.add(page);
   embrulharANavegacao(page, () => esperarARevelacao(page));

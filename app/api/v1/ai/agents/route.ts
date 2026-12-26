@@ -4,8 +4,10 @@ import { requireSupportWrite } from "@/lib/impersonate/support";
  *                            Inclui kind, priority, published_version_id, paused_at, operation_mode, operation_revision, archived_at,
  *                            e o provider/model da VERSÃO PUBLICADA (ver abaixo).
  *                            Filtro `?include_archived=true` opcional.
- * POST /api/v1/ai/agents  — create agent (admin). UM caminho de escrita.
- *                            Mode A (corpo legado, Spec 05 / EPIC-06): body sem
+ * POST /api/v1/ai/agents  — create agent (admin). Dois canais.
+ *                            Voz (channel: "voice"): cria cadastro desativado,
+ *                              sem versão. A telefonia usa o próprio cadastro.
+ *                            WhatsApp, Mode A (Spec 05 / EPIC-06): body sem
  *                              `version` → o corpo é CONVERTIDO num `version`
  *                              (ver `corpoLegadoComoCorpoDeCriacao`) e segue o
  *                              mesmo bloco
@@ -20,17 +22,28 @@ import { requireSupportWrite } from "@/lib/impersonate/support";
  *
  * Auth: sessão de navegador OU Bearer `dsk_...` (api_tokens), resolvidos por
  * `lib/api/auth-dual.ts`. `organization_id` sai do JWT (sessão) ou da LINHA DO
- * TOKEN — nunca do body.
+ * TOKEN — nunca do body. O GET pede do token `mcp:read` e papel de gerente, e
+ * entrega o `system_prompt` de cada cadastro ao token que lê a configuração
+ * (`config:read` e papel admin, a regra de `lib/mcp/alcance-de-configuracao.ts`);
+ * para os demais tokens o item sai sem essa chave. O POST pede do token
+ * `config:write` e papel admin: criar grava as instruções da primeira versão.
+ * A sessão segue com o papel de cada método e recebe o item inteiro.
  */
 import { randomUUID } from "node:crypto";
 import { type NextRequest } from "next/server";
 import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
+import { alcanceDeConfiguracao } from "@/lib/mcp/alcance-de-configuracao";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { mcpAgentDraftRecords } from "@/lib/ai/agents/create-draft";
+import {
+  CODIGO_NOME_DE_AGENTE_EM_USO,
+  NOME_DE_AGENTE_EM_USO,
+  ehNomeDeAgenteRepetido,
+} from "@/lib/ai/agents/nome-repetido";
 import { codigoDoEscopo, mensagemDoEscopo, validarEscopoDaVersao } from "@/lib/ai/agents/escopo";
-import { agentCreateSchema } from "@/lib/ai/guardrails-schema";
+import { agentCreateSchema, agenteDeVozCreateSchema } from "@/lib/ai/guardrails-schema";
 import { corpoLegadoComoCorpoDeCriacao } from "@/lib/ai/agents/legado-para-versao";
 import { escolherModeloNoCatalogo } from "@/lib/ai/agents/escolher-modelo";
 import { agentMcpCreateSchema } from "@/lib/ai/agents/validation";
@@ -88,7 +101,7 @@ async function lerLlmDaOrganizacao(
 }
 
 const AGENT_COLUMNS =
-  "id, organization_id, name, description, model, system_prompt, is_active, is_default, kind, priority, published_version_id, paused_at, operation_mode, operation_revision, archived_at, config, guardrails, active_kb_version_id, created_at, updated_at";
+  "id, organization_id, name, description, model, system_prompt, is_active, is_default, kind, channel, priority, published_version_id, paused_at, operation_mode, operation_revision, archived_at, config, guardrails, active_kb_version_id, created_at, updated_at";
 
 /**
  * As mesmas colunas MAIS o join da versão publicada — só para a LISTAGEM.
@@ -107,7 +120,7 @@ const AGENT_COLUMNS_COM_VERSAO =
   ", versao_publicada:ai_agent_versions!ai_agents_published_version_id_fkey(provider, model)";
 
 const VERSION_COLUMNS =
-  "id, organization_id, agent_id, version_number, system_prompt, provider, model, credential_id, tool_ids, trigger_config, channel_session_id, max_steps, token_budget, cost_budget_cents, history_message_window, history_token_window, handoff_keywords, handoff_tool_enabled, handoff_legal_enabled, proposal_ai_draft_enabled, cases_enabled, split_messages, split_max_chars, followup, operator_enabled, operator_model, operator_tool_ids, status, published_at, superseded_at, created_at, created_by,pipeline_ids,knowledge_source_ids,provisioning_origin,inbound_debounce_ms";
+  "id, organization_id, agent_id, version_number, system_prompt, provider, model, credential_id, tool_ids, trigger_config, channel_session_id, max_steps, token_budget, cost_budget_cents, history_message_window, history_token_window, handoff_keywords, handoff_tool_enabled, handoff_legal_enabled, proposal_ai_draft_enabled, cases_enabled, split_messages, split_max_chars, followup, voz_enabled, voz_quando, operator_enabled, operator_model, operator_tool_ids, status, published_at, superseded_at, created_at, created_by,pipeline_ids,knowledge_source_ids,skill_names,image_vision_enabled,provisioning_origin,inbound_debounce_ms,reply_min_interval_ms,reserve_provider,reserve_model";
 
 // ---------------------------------------------------------------------------
 // GET — list
@@ -139,12 +152,28 @@ export async function GET(req: NextRequest): Promise<Response> {
   const { data, error } = await query.order("created_at", { ascending: false });
   if (error) return fail("internal_error", "Erro ao listar agents.", 500, { requestId });
 
-  return ok(data ?? [], { requestId });
+  const agentes = data ?? [];
+  const comInstrucoes =
+    authz.via !== "token" || alcanceDeConfiguracao(authz.scopes ?? [], authz.papelDoToken ?? "viewer").le;
+  if (comInstrucoes) return ok(agentes, { requestId });
+  return ok(
+    agentes.map((agente) =>
+      Object.fromEntries(Object.entries(agente).filter(([campo]) => campo !== "system_prompt")),
+    ),
+    { requestId },
+  );
 }
 
 // ---------------------------------------------------------------------------
 // POST — create
 // ---------------------------------------------------------------------------
+
+function falhaAoCriarAgente(erro: unknown, t: (texto: string) => string, requestId: string) {
+  if (ehNomeDeAgenteRepetido(erro)) {
+    return fail(CODIGO_NOME_DE_AGENTE_EM_USO, t(NOME_DE_AGENTE_EM_USO), 409, { requestId });
+  }
+  return fail("internal_error", "Erro ao criar agent.", 500, { requestId });
+}
 
 export async function POST(req: NextRequest): Promise<Response> {
   const supportDenied = await requireSupportWrite();
@@ -156,7 +185,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     requestId,
     resource: "ai_agents",
     role: "admin",
-    scope: "mcp:write",
+    scope: "config:write",
+    tokenRole: "admin",
   });
   if (!authz.ok) return authz.response;
   const t = (texto: string) => traduzir(texto, authz.idioma ?? "pt-BR");
@@ -174,6 +204,45 @@ export async function POST(req: NextRequest): Promise<Response> {
     return fail("invalid_request", t("Body JSON inválido."), 400, { requestId });
   }
 
+  if (typeof rawBody === "object" && rawBody !== null && "channel" in rawBody && rawBody.channel === "voice") {
+    const parsed = agenteDeVozCreateSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return fail("validation_failed", t("Campos inválidos."), 422, {
+        requestId,
+        details: parsed.error.flatten(),
+      });
+    }
+
+    // O runtime da telefonia lê o cadastro, e o editor de voz o altera
+    // diretamente. Começa desligado até que o administrador o configure.
+    const { data: agent, error } = await createAdminClient()
+      .from("ai_agents")
+      .insert({
+        ...parsed.data,
+        organization_id: organizationId,
+        created_by: authUserId,
+        kind: "rag_bot",
+        is_active: false,
+        is_default: false,
+      })
+      .select(AGENT_COLUMNS)
+      .single();
+    if (error || !agent) return falhaAoCriarAgente(error, t, requestId);
+
+    void audit({
+      action: "ai_agent.created",
+      actorUserId: authUserId,
+      actorApiTokenId: authz.apiTokenId ?? null,
+      organizationId,
+      resourceType: "ai_agent",
+      resourceId: agent.id,
+      requestId,
+      metadata: { kind: agent.kind, channel: agent.channel },
+    });
+
+    return ok(agent, { status: 201, requestId });
+  }
+
   const wantsMcp =
     typeof rawBody === "object" &&
     rawBody !== null &&
@@ -181,7 +250,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const admin = createAdminClient();
 
-  // Dois formatos de corpo, UM caminho de escrita (issue #1357).
+  // No canal de mensagens: dois formatos de corpo, um caminho de escrita (#1357).
   //
   // O corpo legado — sem `version` — gravava `kind='rag_bot'` direto em
   // `ai_agents`, sem NENHUMA linha em `ai_agent_versions`. Era o formato que só
@@ -275,8 +344,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     .insert({ ...records.agent, created_by: authUserId })
     .select(AGENT_COLUMNS)
     .single();
-  if (agentError || !agentRow)
-    return fail("internal_error", "Erro ao criar agent.", 500, { requestId });
+  if (agentError || !agentRow) return falhaAoCriarAgente(agentError, t, requestId);
   const { data: versionRow, error: versionError } = await admin
     .from("ai_agent_versions")
     .insert({ ...records.version, created_by: authUserId })

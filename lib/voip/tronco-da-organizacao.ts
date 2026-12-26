@@ -1,165 +1,64 @@
 /**
- * O TRONCO DA ORGANIZAÇÃO, DO BANCO AO ASTERISK — e o estado dele de volta.
+ * QUAL TRONCO SIP ESTA ORGANIZAÇÃO USA? — uma resposta só, para toda rota de voz.
  *
- * O banco (`voip_trunk_settings`) é a fonte; o Asterisk é o reflexo. Quem
- * aplica: o PUT de `/api/v1/voip/trunk` (na hora em que se salva) e o cron
- * `voip-tronco` (que recria o que sumiu — contêiner recriado, volume perdido).
- * Quem lê o estado: `GET /api/v1/voip/trunk/status`, para a tela.
+ * Ordem:
+ *  1. o tronco salvo pela organização em `voip_trunk_settings`
+ *     (Configurações › Trunk SIP, migration 0349), se estiver ATIVO;
+ *  2. o tronco da INSTALAÇÃO em `VOIP_TRUNK_ENDPOINT` (compatibilidade com quem
+ *     configurou por env antes da tela existir);
+ *  3. nenhum: `null`, e quem chama recusa com 422 `trunk_not_configured`.
+ *
+ * Por que existe: a ordem acima morava inline em `app/api/v1/calls/route.ts`,
+ * e `app/api/v1/phone-numbers/route.ts` lia SÓ o env. Uma organização que
+ * cadastrou o tronco na tela ligava para fora, mas não conseguia cadastrar o
+ * número (DID) — recebia "Troncal de voz não configurado no servidor." em toda
+ * instalação sem `VOIP_TRUNK_ENDPOINT`, que é o estado de fábrica.
+ *
+ * Erro de leitura do banco não é "sem tronco salvo" no sentido de recusar:
+ * cai para o env, como antes, e só sem env vira `null`.
  */
-import { byteaToBuffer, decryptKey } from "@/lib/crypto/aes_gcm";
-import type { createAdminClient } from "@/lib/supabase/admin";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { configDaAmiDoAmbiente, lerRegistros } from "./ami";
-import {
-  aplicarTronco,
-  asteriskAlcancavel,
-  configDaAriDoAmbiente,
-  estadoDoEndpoint,
-  nomesDoTronco,
-  removerTronco,
-  troncoPresente,
-  type DadosDoTronco,
-  type ResultadoNoAsterisk,
-} from "./tronco-no-asterisk";
+export const TRONCO_NAO_CONFIGURADO = {
+  code: "trunk_not_configured",
+  message: "Nenhum trunk SIP ativo nesta organização. Cadastre-o em Configurações › Trunk SIP.",
+  status: 422,
+} as const;
 
-type Admin = ReturnType<typeof createAdminClient>;
-
-interface LinhaDoTronco {
-  organization_id: string;
-  host: string;
-  port: number;
-  username: string;
-  from_domain: string | null;
-  is_active: boolean;
-  password_encrypted: unknown;
-  password_iv: unknown;
-  password_tag: unknown;
-}
-
-const COLUNAS =
-  "organization_id, host, port, username, from_domain, is_active, password_encrypted, password_iv, password_tag";
-
-/** Lê a linha com a senha decifrada. `null` = a organização não tem tronco. */
-export async function lerTronco(
-  admin: Admin,
-  orgId: string,
-  senhaEmClaro?: string,
-): Promise<{ dados: DadosDoTronco; ativo: boolean } | null> {
-  const { data, error } = await admin
-    .from("voip_trunk_settings")
-    .select(COLUNAS)
-    .eq("organization_id", orgId)
-    .maybeSingle();
-  if (error) throw new Error(`voip_trunk_leitura_falhou: ${error.message}`);
-  if (!data) return null;
-  const linha = data as unknown as LinhaDoTronco;
-  const senha =
-    senhaEmClaro ??
-    decryptKey({
-      ciphertext: byteaToBuffer(linha.password_encrypted),
-      iv: byteaToBuffer(linha.password_iv),
-      tag: byteaToBuffer(linha.password_tag),
-    });
-  return {
-    ativo: linha.is_active,
-    dados: {
-      orgId,
-      host: linha.host,
-      port: linha.port,
-      username: linha.username,
-      password: senha,
-      fromDomain: linha.from_domain,
-    },
-  };
+/**
+ * O nome do tronco da organização: o da seção `[org-<uuid>-trunk-endpoint]` em
+ * `asterisk/pjsip.conf`. Derivado do id, nunca digitado — quem grava
+ * (`guardar-trunk.ts`) e quem disca usam esta mesma função.
+ */
+export function nomeDoEndpoint(organizationId: string): string {
+  return `org-${organizationId}-trunk-endpoint`;
 }
 
 /**
- * Leva ao Asterisk o que está no banco: ativo → aplica; desativado → remove.
- * Sem telefonia na instalação devolve `sem_telefonia` — o tronco continua
- * guardado e entra no Asterisk quando ela for ligada (o cron reconcilia).
+ * Só o passo 1: o tronco que a PRÓPRIA organização salvou e deixou ativo, ou
+ * `null` (inclusive em erro de leitura). Quem precisa saber se a ligação sai
+ * pelo tronco da organização ou pelo da instalação compara com o resultado de
+ * `troncoDaOrganizacao`.
+ *
+ * A linha salva diz só SE há tronco ativo; o nome é derivado da própria
+ * organização na hora de discar, nunca lido de `endpoint_name`.
  */
-export async function sincronizarTronco(
-  admin: Admin,
-  orgId: string,
-  senhaEmClaro?: string,
-): Promise<ResultadoNoAsterisk> {
-  const cfg = configDaAriDoAmbiente();
-  if (!cfg) return { ok: false, motivo: "sem_telefonia" };
-  const tronco = await lerTronco(admin, orgId, senhaEmClaro);
-  if (!tronco) return removerTronco(orgId, cfg);
-  return tronco.ativo ? aplicarTronco(tronco.dados, cfg) : removerTronco(orgId, cfg);
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Estado, para a tela
-// ─────────────────────────────────────────────────────────────────────────────
-
-export type EstadoDoTronco =
-  | "nao_cadastrado"
-  | "sem_telefonia"
-  | "asterisk_fora"
-  | "desativado"
-  | "nao_aplicado"
-  | "conectado"
-  | "recusado"
-  | "conectando"
-  | "sem_resposta"
-  | "provedor_responde";
-
-export interface SinaisDoTronco {
-  cadastrado: boolean;
-  ativo: boolean;
-  telefonia: boolean;
-  alcancavel: boolean;
-  presente: boolean;
-  /** Status do registro pela AMI (`Registered`, `Rejected`…); `null` = AMI indisponível. */
-  registro: string | null;
-  /** Estado do endpoint pela ARI (`online`, `offline`, `unknown`). */
-  endpoint: string | null;
-}
-
-/** Um estado só, na ordem em que a pessoa precisa resolver as coisas. Puro. */
-export function estadoDoTronco(s: SinaisDoTronco): EstadoDoTronco {
-  if (!s.cadastrado) return "nao_cadastrado";
-  if (!s.telefonia) return "sem_telefonia";
-  if (!s.alcancavel) return "asterisk_fora";
-  if (!s.ativo) return "desativado";
-  if (!s.presente) return "nao_aplicado";
-  if (s.registro === "Registered") return "conectado";
-  if (s.registro === "Rejected") return "recusado";
-  // Sem AMI (Asterisk de antes do `iniciar.sh`): só dá para dizer se o
-  // provedor responde, não se aceitou o login.
-  if (s.registro === null) return s.endpoint === "online" ? "provedor_responde" : "sem_resposta";
-  return s.endpoint === "online" ? "conectando" : "sem_resposta";
-}
-
-export async function sinaisDoTronco(admin: Admin, orgId: string): Promise<SinaisDoTronco> {
-  const { data } = await admin
+export async function troncoSalvoDaOrganizacao(
+  supabase: SupabaseClient,
+  organizationId: string,
+): Promise<string | null> {
+  const { data } = await supabase
     .from("voip_trunk_settings")
     .select("is_active")
-    .eq("organization_id", orgId)
+    .eq("organization_id", organizationId)
     .maybeSingle();
-  const base: SinaisDoTronco = {
-    cadastrado: !!data,
-    ativo: !!(data as { is_active?: boolean } | null)?.is_active,
-    telefonia: false,
-    alcancavel: false,
-    presente: false,
-    registro: null,
-    endpoint: null,
-  };
-  const cfg = configDaAriDoAmbiente();
-  if (!base.cadastrado || !cfg) return base;
-  base.telefonia = true;
-  base.alcancavel = await asteriskAlcancavel(cfg);
-  if (!base.alcancavel) return base;
-  base.presente = await troncoPresente(orgId, cfg);
-  if (!base.presente) return base;
-  base.endpoint = await estadoDoEndpoint(orgId, cfg);
-  const ami = configDaAmiDoAmbiente();
-  if (ami) {
-    const lido = await lerRegistros(ami);
-    if (lido.ok) base.registro = lido.registros.get(nomesDoTronco(orgId).registration) ?? "Unregistered";
-  }
-  return base;
+  const salvo = data as { is_active?: boolean | null } | null;
+  return salvo?.is_active === true ? nomeDoEndpoint(organizationId) : null;
+}
+
+export async function troncoDaOrganizacao(supabase: SupabaseClient, organizationId: string): Promise<string | null> {
+  const salvo = await troncoSalvoDaOrganizacao(supabase, organizationId);
+  if (salvo) return salvo;
+  const daInstalacao = (process.env.VOIP_TRUNK_ENDPOINT ?? "").trim();
+  return daInstalacao === "" ? null : daInstalacao;
 }

@@ -150,6 +150,15 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
     };
   }
 
+  // Recusado por uma pessoa (#6680): o dado não sai, venha o evento que vier.
+  if (req.status === "refused") {
+    return {
+      consumer_key: "lgpd-export-worker.v1",
+      status: "skipped",
+      detail: "refused",
+    };
+  }
+
   if (req.request_type !== "data_request") {
     return {
       consumer_key: "lgpd-export-worker.v1",
@@ -212,7 +221,10 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
     })
     .eq("organization_id", orgId)
     .eq("id", requestId)
+    // `refused` também: uma recusa (#6680) entre a leitura acima e este claim
+    // não pode ser reaberta — o dado sairia para quem a empresa recusou.
     .neq("status", "completed")
+    .neq("status", "refused")
     .or(`export_claimed_at.is.null,export_claimed_at.lt.${limiteDaReivindicacao}`)
     .select("id");
 
@@ -388,13 +400,14 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
       // Classe A: há organização, então o e-mail diz quem PROCESSOU — a marca
       // resolvida da org, e não a nossa. O PDF em anexo continua nomeando o
       // controlador legal, de propósito (ver `lib/lgpd/pdf-renderer.tsx`).
+      const marca = await marcaDaSaida(orgId, { semMemo: true });
       const sent = await sendExportEmail({
         to: deliveryEmail,
         requestId,
         signedUrl: signed.signedUrl,
         signedUrlDados,
         expiresAt,
-        marca: await marcaDaSaida(orgId),
+        marca,
         // O país decide a lei e o idioma do e-mail — o MESMO perfil que o coletor
         // usou; o fuso vem do coletor, que só o põe no payload fora do Brasil.
         perfil,

@@ -56,15 +56,17 @@
 # tag: tag não é release publicada (ver o cabeçalho dessa função em _common.sh).
 # Sem resposta, REPROVA — gate que pula em silêncio não é gate.
 #
-# FORK sem release própria (ainda não publicou nenhuma): a última release é a do
-# repositório PAI, que é de onde o fork saiu e a que um cliente dele pode ter no
-# disco. Só com `GH_TOKEN` (é o `gh` que sabe quem é o pai), e a tag vem do pai
-# também — o fork não espelha tags (empurrar `v*` nele dispararia a publicação de
-# imagens).
+# Num FORK sem release própria, o `gh release view` pergunta ao fork e volta
+# vazio, e as tags novas também não estão nele — o CI de todo fork reprovava
+# aqui com o baseline verde. Então, sem release no próprio repositório, a
+# pergunta vai ao repositório PAI (`gh repo view`), e a tag é buscada lá. Fork
+# com release própria continua respondendo pela sua.
 set -euo pipefail
 
-CONTAINER="${1:?uso: $0 <container> <banco>}"
-BANCO="${2:?uso: $0 <container> <banco>}"
+if [ "${1:-}" != --prepare-releases ]; then
+  CONTAINER="${1:?uso: $0 <container> <banco>}"
+  BANCO="${2:?uso: $0 <container> <banco>}"
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 KIT="$ROOT/hostgator-setup-kit"
 
@@ -73,12 +75,10 @@ origem_das_tags="origin"
 if [ -z "$release" ] && [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null 2>&1; then
   release="$(cd "$ROOT" && gh release view --json tagName -q .tagName 2>/dev/null || true)"
   if [ -z "$release" ]; then
-    pai="$(cd "$ROOT" && gh repo view --json parent \
-      -q 'if .parent then .parent.owner.login + "/" + .parent.name else "" end' 2>/dev/null || true)"
+    pai="$(cd "$ROOT" && gh repo view --json parent -q '.parent | select(. != null) | .owner.login + "/" + .name' 2>/dev/null || true)"
     if [ -n "$pai" ]; then
       release="$(gh release view -R "$pai" --json tagName -q .tagName 2>/dev/null || true)"
-      [ -n "$release" ] && origem_das_tags="https://github.com/$pai.git" \
-        && echo "    (fork sem release própria: última release do repositório pai, $pai — $release)"
+      [ -n "$release" ] && origem_das_tags="https://github.com/$pai.git"
     fi
   fi
 fi
@@ -108,14 +108,23 @@ update_sh_da() {  # update_sh_da <tag> — caminho de uma cópia do update.sh da
   printf '%s' "$TMP/$1"
 }
 
+# Resolve both tags while the parent remote is known. The workers still run
+# every database check, without racing to fetch the same tags or needing gh.
+if [ "$1" = --prepare-releases ]; then
+  update_sh_da "$release" >/dev/null
+  update_sh_da "$ANTES_DO_FILTRO" >/dev/null
+  printf 'CONFERENCIA_KIT_RELEASE=%s\n' "$release"
+  exit 0
+fi
+
 # conferir <rótulo> <update.sh> — 0 se nenhuma regra falta, 1 se falta.
 conferir() {
   local rotulo="$1" script="$2" trecho
   trecho="$(sed -n '/E AS REGRAS DE ISOLAMENTO SÃO CONFERIDAS/,/^  faltando="\$(/p' "$script")"
-  # O recorte TEM de ter achado o começo e o fim. Sem esta guarda, um marcador
-  # renomeado devolveria trecho vazio e a conferência "passaria" sem ter rodado.
-  if ! printf '%s\n' "$trecho" | grep -q '^ *esperadas="\$(awk' \
-     || ! printf '%s\n' "$trecho" | grep -q '^  faltando="\$('; then
+  # Require both markers before running the excerpt. Feed the text directly to
+  # grep so an early match cannot SIGPIPE the producer under pipefail.
+  if ! grep -q '^ *esperadas="\$(awk' <<< "$trecho" \
+     || ! grep -q '^  faltando="\$(' <<< "$trecho"; then
     echo "  ✗ $rotulo: não achei a conferência entre os marcadores em $script" >&2
     return 1
   fi

@@ -75,6 +75,8 @@ interface Cena {
    * caso, retirar o `if (!ehEco)` do nascimento passava com 7/7.
    */
   ecoEmVoo?: boolean;
+  /** #6462: a opção da porta do celular na conexão (default `na_hora`). */
+  modoDoCelular?: "na_hora" | "quando_responder";
   rpcs: Array<{ nome: string; args: Record<string, unknown> }>;
   inserts: Record<string, Array<Record<string, unknown>>>;
   conversationUpdates: Array<Record<string, unknown>>;
@@ -118,6 +120,8 @@ function makeAdmin(c: Cena, opcoes: Opcoes = {}) {
     let selectCols = "";
     const filtros: Record<string, unknown> = {};
     let mode: "select" | "insert" | "update" = "select";
+    /** Esta consulta é a DECISÃO de eco (a única que filtra `sent_via` por lista)? */
+    let decisaoDeEco = false;
 
     const resposta = (): { data: unknown; error: null } => {
       if (name === "messages" && mode === "select") {
@@ -127,6 +131,21 @@ function makeAdmin(c: Cena, opcoes: Opcoes = {}) {
       if (name === "messages" && mode === "insert") return { data: { id: "msg-nova" }, error: null };
       if (name === "conversations" && selectCols.includes("bot_silenced_until")) {
         return { data: { bot_silenced_until: null }, error: null };
+      }
+      if (name === "conversations" && selectCols.includes("channel_session_id")) {
+        // A leitura embutida da decisão da conexão (#4670/#6462); o metadata
+        // nulo é a conversa que a marca de "iniciada pelo celular" ainda não tem.
+        return {
+          data: {
+            channel_session_id: "sess-1",
+            metadata: null,
+            channel_sessions: {
+              conversa_nova_cria_negocio: true,
+              conversa_pelo_celular_cria_negocio: c.modoDoCelular ?? "na_hora",
+            },
+          },
+          error: null,
+        };
       }
       if (name === "contacts" && mode === "select") return { data: CONTATO_NOVO, error: null };
       if (name === "crm_pipelines") return { data: c.funilPadrao ? { id: "funil-padrao" } : null, error: null };
@@ -160,7 +179,10 @@ function makeAdmin(c: Cena, opcoes: Opcoes = {}) {
         filtros[col] = val;
         return chain;
       },
-      in: () => chain,
+      in: (col?: string) => {
+        if (col === "sent_via") decisaoDeEco = true;
+        return chain;
+      },
       limit: () => chain,
       // `ehEcoDeEnvioNosso` consulta com `.is(...).in(...).gte(...)`, e a
       // re-checagem pós-insert filtra por `neq`. Sem estes elos a cadeia
@@ -173,10 +195,37 @@ function makeAdmin(c: Cena, opcoes: Opcoes = {}) {
       maybeSingle: () => Promise.resolve(resposta()),
       then: (r: (v: unknown) => unknown) =>
         Promise.resolve(
-          // A consulta de `ehEcoDeEnvioNosso` termina em `.limit(20)` e é
-          // aguardada direto: é ela que lê o envio em voo.
-          name === "messages" && selectCols === "id, body, type" && c.ecoEmVoo
-            ? { data: [{ id: "nossa-em-voo", body: envelopeFromMe.payload.body, type: "text" }], error: null }
+          // A consulta de `ehEcoDeEnvioNosso` é a ÚNICA leitura de `messages` que
+          // filtra `sent_via` por lista, e é aguardada direto (o `.limit(20)`): é
+          // ela que lê o envio em voo.
+          //
+          // ⚠️ O rastro é ESSE, e não a lista de colunas do `select`: desde #3165
+          // a decisão de eco lê `external_id`/`status` na MESMA consulta, e um
+          // dublê preso à string antiga (`"id, body, type"`) responderia `null` e
+          // reprovaria este caso por um motivo que nada tem a ver com o que ele
+          // mede.
+          name === "messages" && mode === "select" && decisaoDeEco && c.ecoEmVoo
+            ? {
+                data: [
+                  // A linha de um envio NOSSO em voo: sem id do canal e `queued`
+                  // — os dois predicados que a guarda aplica sobre ela.
+                  //
+                  // O `type` espelha o do payload (`"text"`) porque é assim que a
+                  // guarda decide o ramo: com payload de tipo diferente de `chat`
+                  // ela cai no ramo de MÍDIA e compara os tipos das linhas, e era
+                  // por ali que este caso sempre passou. Trocar por `"chat"` aqui
+                  // moveria o caso para o ramo de corpo — outro caminho, medindo
+                  // outra coisa.
+                  {
+                    id: "nossa-em-voo",
+                    body: envelopeFromMe.payload.body,
+                    type: envelopeFromMe.payload.type,
+                    external_id: null,
+                    status: "queued",
+                  },
+                ],
+                error: null,
+              }
             : { data: null, error: null },
         ).then(r),
     };
@@ -193,6 +242,8 @@ function makeAdmin(c: Cena, opcoes: Opcoes = {}) {
       // A RPC serializa por (organização, contato) e devolve NULL quando já
       // existe um card aberto — é a segunda camada de idempotência.
       if (fn === "fn_nascer_lead_da_conversa") return { data: c.leadAberto ? null : "lead-novo", error: null };
+      // A marca da conversa iniciada pelo celular (#6462) é best-effort.
+      if (fn === "fn_conversation_patch") return { data: { id: "conv-1" }, error: null };
       return { data: null, error: null };
     },
   } as never;
@@ -332,6 +383,40 @@ describe("#2448 · a conversa que começa pelo celular nasce no funil padrão", 
     expect(vi.mocked(audit)).toHaveBeenCalledWith(
       expect.objectContaining({ action: "message.sent" }),
     );
+  });
+});
+
+describe("#6462 · a conexão em `quando_responder` adia o card da fala pelo celular", () => {
+  it("a primeira mensagem do operador pelo celular NÃO cria card, e deixa a marca na conversa", async () => {
+    const c = novaCena({ modoDoCelular: "quando_responder" });
+    await enviar(c);
+
+    // A mensagem entra no histórico, mas nenhuma RPC de nascimento é chamada.
+    expect(c.inserts["messages"]).toHaveLength(1);
+    expect(nascimentos(c)).toHaveLength(0);
+    expect(c.inserts["crm_lead_activities"]).toBeUndefined();
+    // A marca é gravada pela porta única de metadata (fn_conversation_patch), só
+    // com a chave deste módulo, para o card da resposta manter a origem.
+    const marca = c.rpcs.find((r) => r.nome === "fn_conversation_patch");
+    expect(marca?.args).toMatchObject({
+      p_organization_id: ORG,
+      p_conversation_id: "conv-1",
+      p_metadata_set: { iniciada_pelo_celular: true },
+    });
+    expect(logger.info).toHaveBeenCalledWith(
+      "waha.ingest: lead nao criado a partir do celular",
+      expect.objectContaining({ motivo: "aguardando_resposta_do_contato" }),
+    );
+  });
+
+  it("CONTROLE: com `na_hora` (o padrão) nada muda — o card nasce na hora, com origem do operador", async () => {
+    const c = novaCena({ modoDoCelular: "na_hora" });
+    await enviar(c);
+
+    const chamadas = nascimentos(c);
+    expect(chamadas).toHaveLength(1);
+    expect(chamadas[0]!.args).toMatchObject({ p_source: "whatsapp_operador" });
+    expect(c.rpcs.find((r) => r.nome === "fn_conversation_patch")).toBeUndefined();
   });
 });
 

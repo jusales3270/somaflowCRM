@@ -15,6 +15,7 @@ import { prazoEmBr } from "@/lib/lgpd/sla";
 import { SlaTimeline } from "./SlaTimeline";
 import { PreviewPanel } from "./PreviewPanel";
 import { ApproveButton } from "./ApproveButton";
+import { RefuseButton } from "./RefuseButton";
 import { AuditTrail } from "./AuditTrail";
 import type { LgpdRequestStatus, LgpdRequestType } from "@/hooks/useLgpdRequests";
 
@@ -36,6 +37,7 @@ const STATUS_LABELS: Record<LgpdRequestStatus, string> = {
   completed: "Concluído",
   failed: "Falhou",
   pending_review: "Revisão pendente",
+  refused: "Recusado",
 };
 
 const STATUS_VARIANT: Record<
@@ -47,6 +49,7 @@ const STATUS_VARIANT: Record<
   completed: "outline",
   failed: "destructive",
   pending_review: "secondary",
+  refused: "outline",
 };
 
 export function LgpdRequestDetail({ id, hrefDaLista = "/app/lgpd/requests" }: Props) {
@@ -74,7 +77,7 @@ export function LgpdRequestDetail({ id, hrefDaLista = "/app/lgpd/requests" }: Pr
     );
   }
 
-  const { request, audit_trail, signed_pdf_url, titular } = data.data;
+  const { request, audit_trail, signed_pdf_url, signed_json_url, titular } = data.data;
 
   const shortId = request.id.slice(0, 8);
   const typeLabel = t(TYPE_LABELS[request.request_type] ?? request.request_type);
@@ -118,15 +121,28 @@ export function LgpdRequestDetail({ id, hrefDaLista = "/app/lgpd/requests" }: Pr
         </p>
       </div>
 
-      {/* PDF download: delivered (completed) or for the operator to deliver by hand (pending_review) */}
-      {signed_pdf_url && (
+      {/* Export download: delivered (completed) or for the operator to deliver by
+          hand (pending_review). São DOIS arquivos: o PDF e a cópia que ele resume
+          (issue #2341) — o manual entregava só o primeiro. */}
+      {(signed_pdf_url || signed_json_url) && (
         <div className="rounded-md border bg-muted/30 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-4">
           <span>{t("Relatório de exportação disponível (expira em 72h).")}</span>
-          <Button size="sm" variant="outline" asChild className="shrink-0">
-            <a href={signed_pdf_url} download>
-              {t("Baixar PDF")}
-            </a>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {signed_pdf_url && (
+              <Button size="sm" variant="outline" asChild className="shrink-0">
+                <a href={signed_pdf_url} download>
+                  {t("Baixar PDF")}
+                </a>
+              </Button>
+            )}
+            {signed_json_url && (
+              <Button size="sm" variant="outline" asChild className="shrink-0">
+                <a href={signed_json_url} download>
+                  {t("Baixar arquivo de dados (data.json)")}
+                </a>
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -138,6 +154,16 @@ export function LgpdRequestDetail({ id, hrefDaLista = "/app/lgpd/requests" }: Pr
           requestType={request.request_type}
           status={request.status}
           titular={titular}
+          motivo={request.error_message}
+        />
+        <RefuseButton
+          requestId={request.id}
+          requestType={request.request_type}
+          status={request.status}
+          attempts={request.attempts}
+          errorMessage={request.error_message}
+          execucaoIniciadaEm={request.execucao_iniciada_em}
+          requestPayload={request.request_payload}
         />
       </div>
 
@@ -188,7 +214,14 @@ export function LgpdRequestDetail({ id, hrefDaLista = "/app/lgpd/requests" }: Pr
             {request.error_message && (
               <div className="rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1">
                 <p className="text-xs text-muted-foreground">{t("Erro")}</p>
-                <p className="text-destructive text-xs">{request.error_message}</p>
+                <p className="text-destructive text-xs">
+                  {/* Motivo de revisão com frase própria; o resto aparece como o código. */}
+                  {request.error_message === "store_redact_reinstalacao_recente"
+                    ? t(
+                        "A loja foi conectada ou mudou de empresa perto da chegada deste aviso. Ele pode ser da instalação anterior, e nada foi apagado.",
+                      )
+                    : request.error_message}
+                </p>
               </div>
             )}
           </CardContent>

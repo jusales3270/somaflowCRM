@@ -60,8 +60,10 @@ describe("elo 2 — alguém acorda o worker", () => {
   it("nos DOIS caminhos de inserção — thread conhecida e âncora", () => {
     // A ingestão resolve a conversa por dois caminhos, e o primeiro é o mais
     // comum. Emitir só no segundo deixaria a maioria das mídias sem bytes.
+    // A terceira chamada é a retomada do reprocessamento: o worker pula o que já
+    // está gravado (`already stored`), então repetir o pedido não baixa de novo.
     const chamadas = [...INGEST.matchAll(/await pedirPersistenciaDaMidia\(/g)];
-    expect(chamadas.length, "faltou o pedido em um dos caminhos").toBe(2);
+    expect(chamadas.length, "faltou o pedido em um dos caminhos").toBe(3);
   });
 
   it("NÃO pede persistência para mensagem sem anexo", () => {
@@ -134,11 +136,9 @@ describe("o que cada canal faz com a URL", () => {
     expect(z).toMatch(/res\.headers\.get\("content-type"\)/);
   });
 
-  it("o canal por QR delega no que já existia — comportamento idêntico", () => {
-    // O risco desta mudança é mexer no canal que funciona bem. Ele chama a
-    // MESMA função, com os mesmos argumentos; só mudou quem a escolhe.
+  it("o canal por QR delega no que já existia, com a sessão do próprio canal", () => {
     const w = readFileSync("lib/channels/adapters/waha.ts", "utf8");
-    expect(w).toMatch(/return fetchWahaMedia\(input\.url, input\.hintMime \?\? null\)/);
+    expect(w).toMatch(/return fetchWahaMedia\(input\.url, input\.sessionRef, input\.hintMime \?\? null\)/);
   });
 
   it("os dois devolvem o MESMO tipo, reusado e não redefinido", () => {

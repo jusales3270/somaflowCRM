@@ -1,6 +1,9 @@
 "use client";
+import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+
+import { ApiError } from "@/lib/api/types";
 
 import { ArrowsClockwise, Warning } from "@/lib/ui/icons";
 import { useT } from "@/hooks/i18n/useT";
@@ -51,6 +54,15 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
    * vez de reler as mil primeiras linhas e parar no milésimo (ponto 2 do CR).
    */
   const [retomada, setRetomada] = useState(0);
+  /**
+   * A ÚLTIMA FALHA, na tela e não só no toast (#4102).
+   *
+   * O motivo muda a ação: store desligado pede ligar uma opção em Conexões;
+   * timeout pede olhar a conexão. Um toast de 4 segundos não dá tempo de ler
+   * uma frase dessas, e o texto que a rota manda já é o certo — a tela só o
+   * mantém visível e, no caso da opção, aponta o caminho.
+   */
+  const [falha, setFalha] = useState<{ mensagem: string; acervo: boolean } | null>(null);
 
   // A pergunta é de CAPABILITY, não de provider — a tela não tem adapter em
   // mãos, então pergunta o que o canal PERMITE ("tem agenda do aparelho para
@@ -66,12 +78,24 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
       capabilitiesOf((c.provider ?? DEFAULT_CHANNEL_PROVIDER) as ChannelProvider).phonebook &&
       c.status === "WORKING",
   );
-  const numero = escolhido ?? conectados[0]?.id ?? null;
+  const numero = resumo
+    ? escolhido
+    : (conectados.find((c) => c.id === escolhido)?.id ?? conectados[0]?.id ?? null);
+  const numeroDisponivel = conectados.some((c) => c.id === numero);
 
   function reset() {
     setEscolhido(null);
     setResumo(null);
     setRetomada(0);
+    setFalha(null);
+  }
+
+  function mudarAbertura(v: boolean) {
+    if (!v) {
+      if (sincronizar.isPending) return;
+      reset();
+    }
+    onOpenChange(v);
   }
 
   /**
@@ -80,9 +104,11 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
    * tela não guarda nada além dele, e nunca recomeça do zero escondido.
    */
   async function sincronizarAgora() {
-    if (!numero || sincronizar.isPending) return;
+    if (!numero || !numeroDisponivel || sincronizar.isPending) return;
     try {
       const r = await sincronizar.mutateAsync({ channelSessionId: numero, offset: retomada });
+      setFalha(null);
+      setEscolhido(numero);
       setResumo(r);
       setRetomada(r.proximo_offset ?? 0);
       if (r.importados > 0) toast.success(`${r.importados} ${t("contato(s) sincronizado(s)")}`);
@@ -93,6 +119,9 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
         err instanceof Error && err.message
           ? t(err.message)
           : t("Não foi possível ler a agenda do celular.");
+      // O código é o que diz se há CAMINHO a oferecer: só o acervo desligado se
+      // resolve numa tela do próprio sistema (Conexões). Um timeout não.
+      setFalha({ mensagem: msg, acervo: err instanceof ApiError && err.code === "channel_acervo_desligado" });
       toast.error(msg);
     }
   }
@@ -108,13 +137,7 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
   const continuar = resumo?.truncado === true && resumo.proximo_offset !== null;
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(v) => {
-        if (!v) reset();
-        onOpenChange(v);
-      }}
-    >
+    <Dialog open={open} onOpenChange={mudarAbertura}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("Sincronizar agenda do celular")}</DialogTitle>
@@ -124,6 +147,23 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
             )}
           </DialogDescription>
         </DialogHeader>
+
+        {falha && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-error-fg/30 bg-error-bg p-3 text-sm"
+          >
+            <Warning size={18} weight="duotone" aria-hidden className="mt-0.5 shrink-0 text-error-fg" />
+            <div className="space-y-1">
+              <p>{falha.mensagem}</p>
+              {falha.acervo && (
+                <Link href="/app/connections" className="underline">
+                  {t("Abrir Conexões")}
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
 
         {!resumo && (
           <form onSubmit={onSubmit} className="space-y-4">
@@ -144,6 +184,7 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
                       // Outro número, outra agenda: o cursor do anterior não vale.
                       setEscolhido(v);
                       setRetomada(0);
+                      setFalha(null);
                     }}
                   >
                     <SelectTrigger className="w-full">
@@ -181,10 +222,10 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
               </p>
             </div>
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={sincronizar.isPending}>
+              <Button type="button" variant="ghost" onClick={() => mudarAbertura(false)} disabled={sincronizar.isPending}>
                 {t("Cancelar")}
               </Button>
-              <Button type="submit" disabled={!numero || sincronizar.isPending || canais.isLoading}>
+              <Button type="submit" disabled={!numeroDisponivel || sincronizar.isPending || canais.isLoading}>
                 <ArrowsClockwise size={16} weight="bold" aria-hidden />
                 <span>{sincronizar.isPending ? t("Sincronizando…") : t("Sincronizar")}</span>
               </Button>
@@ -222,13 +263,23 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
                 )}
               </p>
             )}
+            {continuar && !numeroDisponivel && (
+              <p role="alert" className="text-sm text-error-fg">
+                {t("Reconecte o número usado na sincronização para continuar de onde parou.")}
+              </p>
+            )}
             <DialogFooter>
               {continuar ? (
                 <>
-                  <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => mudarAbertura(false)}
+                    disabled={sincronizar.isPending}
+                  >
                     {t("Concluir")}
                   </Button>
-                  <Button type="button" onClick={sincronizarAgora} disabled={sincronizar.isPending}>
+                  <Button type="button" onClick={sincronizarAgora} disabled={!numeroDisponivel || sincronizar.isPending}>
                     <ArrowsClockwise size={16} weight="bold" aria-hidden />
                     <span>
                       {sincronizar.isPending ? t("Sincronizando…") : t("Continuar de onde parou")}
@@ -240,7 +291,7 @@ export function SyncPhoneContactsDialog({ open, onOpenChange }: Props) {
                   <Button type="button" variant="ghost" onClick={reset}>
                     {t("Sincronizar de novo")}
                   </Button>
-                  <Button type="button" onClick={() => onOpenChange(false)}>
+                  <Button type="button" onClick={() => mudarAbertura(false)}>
                     {t("Concluir")}
                   </Button>
                 </>

@@ -56,18 +56,6 @@ export function nomesDoTronco(orgId: string): NomesDoTronco {
   };
 }
 
-/**
- * O que o originate recebe: `PJSIP/<endpoint>`. A tela grava só o nome do
- * endpoint (`org-<uuid>-trunk-endpoint`) e o `originateCall` faz `split("/")`
- * esperando a tecnologia na frente — sem o prefixo, toda ligação de saída de
- * quem salvou o tronco pela tela quebrava. O valor do env (`VOIP_TRUNK_ENDPOINT`)
- * já vinha com `PJSIP/` e passa intacto.
- */
-export function discagemDoEndpoint(endpoint: string): string {
-  const nome = endpoint.trim();
-  return /^[A-Za-z]+\//.test(nome) ? nome : `PJSIP/${nome}`;
-}
-
 export interface DadosDoTronco {
   orgId: string;
   host: string;

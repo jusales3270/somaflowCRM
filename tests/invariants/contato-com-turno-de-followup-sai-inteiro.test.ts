@@ -16,7 +16,7 @@ import { GOV_AGENT_A, GOV_MANAGER, GOV_ORG, GOV_SESSION, lastLine, seedGov, sql 
  *     apagada. Conserto (migration 0488): `tg_op='DELETE' and pg_trigger_depth()>1`
  *     → `return old` — só a cascata passa, o `DELETE` direto continua 42501.
  *  2. A rota apagava `messages`, `conversations` e `contacts` em três chamadas.
- *     Conserto: `fn_apagar_contato_com_historico`, `security invoker`, as três
+ *     Conserto: `fn_apagar_contato_com_historico`, as três
  *     numa transação só.
  *
  * Os três casos abaixo são a régua de sucesso da issue, em Postgres de verdade:
@@ -153,10 +153,12 @@ describe("excluir contato com turno de follow-up (#1862)", () => {
   beforeAll(() => semear());
 
   it("(b) o DELETE DIRETO do turno de follow-up continua recusado para auth.uid()", () => {
-    // A 42501 não afrouxa: quem tem sessão não apaga job de follow-up por conta
-    // própria. Se isto deixar de falhar, a guarda virou porta aberta.
-    const doTurno = stderrDe(GOV_AGENT_A, `delete from public.job_queue where id = '${TURNO_A}';`);
-    expect(doTurno).toContain("followup_job_internal");
+    // A sessão continua sem poder apagar o turno. A ACL agora recusa ANTES
+    // do trigger: o SQLSTATE é 42501, com origem distinta da recusa antiga.
+    const doTurno = stderrDe(GOV_AGENT_A, `\\set VERBOSITY verbose
+delete from public.job_queue where id = '${TURNO_A}';`);
+    expect(doTurno).toContain("42501");
+    expect(doTurno).toContain("permission denied for table job_queue");
 
     // O outro alvo: o evento interno (idempotency_key 'nó:1'). Desde a 0490
     // (#1915) a trilha não tem policy de DELETE para a sessão, então a recusa
@@ -227,8 +229,8 @@ describe("excluir contato com turno de follow-up (#1862)", () => {
   });
 
   it("(a) a função não alcança ficha de outra organização — o filtro é do banco", () => {
-    // security invoker não é permissão emprestada: a RLS de quem chama e o
-    // p_organization_id fecham a linha nos DOIS lados.
+    // A função confere o papel na organização pedida, e o p_organization_id fecha
+    // a linha nos dois lados.
     const fora = lastLine(
       comoUsuario(
         GOV_AGENT_A,
