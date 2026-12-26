@@ -91,6 +91,23 @@ describe("retrato do piso ocioso contra o baseline", () => {
     }
   });
 
+  it("SomaFlow: rodada de decisores B2B em andamento acorda a prospecção, mesmo sem campanha", async () => {
+    const id = randomUUID();
+    expect(await leitura("prospeccao")).toBe(false);
+    try {
+      await semFk(
+        `insert into prospecting_b2b_enrichment_runs (id, organization_id, search_id, request_id, cargos, teto_micro)
+         values ($1, $2, $3, $4, array['Diretor'], 1000000)`,
+        [id, randomUUID(), randomUUID(), randomUUID()],
+      );
+      expect(await leitura("prospeccao")).toBe(true);
+      await pool.query("update prospecting_b2b_enrichment_runs set status = 'done' where id = $1", [id]);
+      expect(await leitura("prospeccao")).toBe(false);
+    } finally {
+      await pool.query("delete from prospecting_b2b_enrichment_runs where id = $1", [id]);
+    }
+  });
+
   it("ligação em toque há mais de 3 min mantém o recover-stuck-calls acordado; a recente e a encerrada não", async () => {
     const presa = randomUUID();
     const recente = randomUUID();

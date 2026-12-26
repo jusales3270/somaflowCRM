@@ -8,7 +8,7 @@ import { isPublicPath } from "@/lib/auth/public-paths";
 import { CAMINHO_DO_TUNEL, recusaDoTunelDoSentry } from "@/lib/sentry/tunel";
 import { respostaDePonte } from "@/lib/auth/ponte-de-volta";
 import { navegacaoDeFora } from "@/lib/auth/navegacao-de-fora";
-import { safeNext } from "@/lib/auth/safe-next";
+import { caminhoInterno } from "@/lib/auth/safe-next";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { validarIdentidade } from "@/lib/supabase/identidade-validada";
 import { CABECALHO_SEM_CSS, PARAMETRO_SEM_CSS } from "@/lib/branding/sem-css-personalizado";
@@ -161,7 +161,7 @@ export async function proxy(request: NextRequest) {
     // redirect normal. Mesmo mecanismo de `lib/auth/ponte-de-volta.ts`.
     if (navegacaoDeFora(request)) {
       const marca = await marcaDaSaida(null);
-      return respostaDePonte(safeNext(pathname + search, "/app"), marca.nome, "Abrindo…");
+      return respostaDePonte(caminhoInterno(pathname + search, "/app"), marca.nome, "Abrindo…");
     }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname + search);

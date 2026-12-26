@@ -39,13 +39,6 @@ async function fachada(marca: MarcaDeSaida, filho: React.ReactNode = <p>formulá
   return renderToStaticMarkup(await PublicLayout({ children: filho }));
 }
 
-/** O contêiner do logo é o único elemento com `empty:hidden` na casca. */
-function conteinerDoLogo(html: string): string {
-  const achado = html.match(/<div class="[^"]*\bempty:hidden\b[^"]*">([\s\S]*?)<\/div><p>/);
-  expect(achado, "contêiner do logo (empty:hidden) não encontrado").not.toBeNull();
-  return achado![1] ?? "";
-}
-
 describe("a casca das telas de acesso", () => {
   beforeEach(() => {
     vi.resetModules();
@@ -56,23 +49,19 @@ describe("a casca das telas de acesso", () => {
     });
   });
 
-  it("sem logo e com nome personalizado, o contêiner do logo fica realmente vazio", async () => {
-    const html = await fachada(MARCA_PERSONALIZADA);
+  // SomaFlow: a casca é a nossa (`PublicAuthShell` sobre as ondas), não a do upstream.
+  it.each([["nome personalizado", "Vendas Turbo"], ["nome padrão", null]])(
+    "sem logo e com %s, nenhum logo é desenhado — nem o do projeto original",
+    async (_caso, nome) => {
+      const { DEFAULT_APP_NAME } = await import("@/lib/branding");
+      const html = await fachada({ ...MARCA_PERSONALIZADA, nome: nome ?? DEFAULT_APP_NAME });
 
-    // `empty:hidden` só esconde o que não tem NENHUM nó: um espaço ou um
-    // `<div>` vazio dentro dele faria a margem inferior (`mb-10`) aparecer
-    // como um buraco acima do formulário.
-    expect(conteinerDoLogo(html)).toBe("");
-    expect(html).not.toContain("<img");
-  });
-
-  it("sem logo e com o nome padrão do produto, o logotipo é inline (SVG), nunca <img>", async () => {
-    const { DEFAULT_APP_NAME } = await import("@/lib/branding");
-    const html = await fachada({ ...MARCA_PERSONALIZADA, nome: DEFAULT_APP_NAME });
-
-    expect(html).not.toContain("<img");
-    expect(conteinerDoLogo(html)).toContain("<svg");
-  });
+      expect(html).not.toContain("logo-da-fachada");
+      expect(html).not.toContain("logo-escuro-da-fachada");
+      expect(html).not.toContain("<svg");
+      expect(html).toContain("<p>formulário</p>");
+    },
+  );
 
   it("com logo claro e escuro, os dois data-testid existem e o chip branco não é aplicado", async () => {
     const html = await fachada({
@@ -86,7 +75,7 @@ describe("a casca das telas de acesso", () => {
     expect(html).not.toContain("dark:bg-white");
   });
 
-  it("com só o logo claro, o chip branco do tema escuro continua", async () => {
+  it("SomaFlow: com só o logo claro, ele fica direto sobre o fundo, sem chip branco", async () => {
     const html = await fachada({
       ...MARCA_PERSONALIZADA,
       logoUrl: "https://cdn.exemplo.test/claro.png",
@@ -94,7 +83,7 @@ describe("a casca das telas de acesso", () => {
 
     expect(html).toContain('data-testid="logo-da-fachada"');
     expect(html).not.toContain('data-testid="logo-escuro-da-fachada"');
-    expect(html).toContain("dark:bg-white");
+    expect(html).not.toContain("dark:bg-white");
   });
 
   it("a casca não escreve texto próprio: logo centrado, teto de 80 px, e só o <h1> da página", async () => {
@@ -107,13 +96,12 @@ describe("a casca das telas de acesso", () => {
 
     // Tirando as tags, o único texto visível é o da página: nenhuma frase fixa ao
     // lado do formulário (o `alt` do logo é atributo, não texto).
-    expect(html.replace(/<[^>]+>/g, "")).toBe("Entrar");
+    expect(html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "")).toBe("Entrar");
     expect(html).not.toMatch(/<aside\b|<h2\b/);
     expect(html.match(/<h1\b/g)).toHaveLength(1);
     // O teto do logo do revendedor é o que `tests/e2e/marca-logo.spec.ts` mede (80 px).
     expect(html).toMatch(/data-testid="logo-da-fachada"[^>]*class="[^"]*\bmax-h-20\b/);
     expect(html).not.toMatch(/max-h-14|lg:absolute/);
-    expect(html).toMatch(/\bempty:hidden"><div class="flex justify-center">/);
   });
 
   it("a tela de login inteira (casca + página) tem um único <h1>", async () => {

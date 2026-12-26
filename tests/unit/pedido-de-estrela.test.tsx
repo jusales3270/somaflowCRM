@@ -16,14 +16,16 @@ const NOME_DO_REVENDEDOR = { name: "Acme CRM", logoUrl: null };
 const LOGO_DO_REVENDEDOR = { name: DEFAULT_APP_NAME, logoUrl: "https://cdn.acme.test/logo.png" };
 
 describe("quem vê o pedido de estrela", () => {
-  it("o dono da instalação, com a marca do produto na instalação e na organização", () => {
+  // SomaFlow: o repositório é o do projeto original, então ninguém é pedido a dar
+  // estrela nele (`DISTRIBUICAO_TEM_ARTE_VETORIAL`, em `lib/branding.ts`).
+  it("SomaFlow: nem o dono da instalação, com a marca padrão nas duas", () => {
     expect(
       enderecoDoPedidoDeEstrela({
         adminDaPlataforma: true,
         marcaDaInstalacao: PRODUTO,
         marcaDaOrganizacao: PRODUTO,
       }),
-    ).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+$/);
+    ).toBeNull();
   });
 
   it("quem não é dono da instalação nunca vê, mesmo com a marca do produto", () => {

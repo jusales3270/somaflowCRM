@@ -79,6 +79,10 @@ const NAO_PRECISA_DO_AUXILIAR: Record<string, readonly string[]> = {
     "prospecting/adicionar",
     "prospecting/importar",
   ],
+  "SomaFlow: lista B2B por CNPJ, em tabelas próprias; não lê contato do CRM.": [
+    "prospecting/b2b",
+    "prospecting/b2b/exportar",
+  ],
   "Configuração, catálogo ou equipe da empresa: não lê contato.": [
     "ads/meta/accounts",
     "ads/meta/campaigns",

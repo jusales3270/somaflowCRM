@@ -121,7 +121,9 @@ const TETO_DA_LEITURA_MS = 2_000;
  * As colunas de status são as mesmas que as rotas já filtram:
  * - `prospecting_campaigns`: `draft`/`paused` também contam — elas têm
  *   candidatos que a rodada promove (`draft -> running`), então "só running"
- *   deixaria a promoção sem tick.
+ *   deixaria a promoção sem tick. E a rodada de decisores B2B em andamento
+ *   (`prospecting_b2b_enrichment_runs`), que o mesmo cron termina quando a tela
+ *   foi fechada no meio — sem ela, quem só prospecta por CNPJ ficava parado.
  * - `campaigns`: `scheduled` é a fila que o worker promove para `running`.
  * - `historico` (a rota anda a importação de histórico E as recuperações de queda
  *   do número, Spec 32): importação `rodando` ou `aguardando` (a recuperação nasce
@@ -219,6 +221,8 @@ select
     select 1 from prospecting_campaigns
      where status in ('running', 'draft', 'paused')
         or search_status in ('starting', 'running')
+  ) or exists (
+    select 1 from prospecting_b2b_enrichment_runs where status = 'running'
   ) as prospeccao,
   exists (
     select 1 from campaigns where status in ('running', 'scheduled')

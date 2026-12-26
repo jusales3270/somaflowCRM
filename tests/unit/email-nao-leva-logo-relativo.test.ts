@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { DEFAULT_LOGO_URL } from "@/lib/branding";
-import { logoParaEmail, type MarcaDeSaida } from "@/lib/branding/saida";
+import type { MarcaDeSaida } from "@/lib/branding/saida";
+import { logoParaEmail } from "@/lib/email/templates/estrutura";
 import { buildInviteEmail } from "@/lib/email/templates/invite";
 import { montarTemplateDeAcesso } from "@/lib/email/templates/acesso-gotrue";
 

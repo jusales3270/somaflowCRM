@@ -2,11 +2,16 @@
 /**
  * A lista fechada de destinos (desenho: C3): por endereço inteiro, não por domínio.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_APP_NAME, enderecoDoPedidoDeEstrela } from "@/lib/branding";
 
 import { DESTINOS_DE_OPORTUNIDADE, TELA_DE_ATUALIZACAO, destinoPermitido, levaAoRepositorioDoProduto } from "./destinos";
+
+vi.mock("@/lib/branding", async (original) => {
+  const { comoNoProjetoOriginal } = await import("@/tests/unit/helpers/marca-do-projeto-original");
+  return comoNoProjetoOriginal(await original<typeof import("@/lib/branding")>());
+});
 
 // O endereço do repositório mora só em `lib/branding.ts`; o teste o pega da
 // única saída que o entrega, em vez de repetir o endereço aqui.

@@ -33,6 +33,10 @@ const h = vi.hoisted(() => ({
   auditorias: [] as Array<{ action: string; metadata?: Record<string, unknown> }>,
 }));
 
+vi.mock("@/lib/branding", async (original) => {
+  const { comoNoProjetoOriginal } = await import("@/tests/unit/helpers/marca-do-projeto-original");
+  return comoNoProjetoOriginal(await original<typeof import("@/lib/branding")>());
+});
 vi.mock("@/lib/env", () => ({ env: h.env }));
 vi.mock("@/lib/audit", () => ({
   audit: async (entrada: { action: string; metadata?: Record<string, unknown> }) => {

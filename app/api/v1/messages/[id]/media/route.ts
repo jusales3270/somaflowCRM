@@ -27,7 +27,7 @@ import { extractBearer } from "@/lib/mcp/auth";
 import { loadAuthUser } from "@/lib/auth/server";
 import { navegacaoDeFora } from "@/lib/auth/navegacao-de-fora";
 import { respostaDePonte } from "@/lib/auth/ponte-de-volta";
-import { safeNext } from "@/lib/auth/safe-next";
+import { caminhoInterno } from "@/lib/auth/safe-next";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { orgAtivaDaApi } from "@/lib/auth/require-role";
 import { logger } from "@/lib/logger";
@@ -447,7 +447,7 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     if (navegacaoDeFora(req)) {
       const marca = await marcaDaSaida(null);
       return respostaDePonte(
-        safeNext(req.nextUrl.pathname + req.nextUrl.search, "/app"),
+        caminhoInterno(req.nextUrl.pathname + req.nextUrl.search, "/app"),
         marca.nome,
         "Abrindo…",
       );

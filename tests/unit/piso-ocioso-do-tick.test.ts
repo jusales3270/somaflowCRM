@@ -73,6 +73,8 @@ vi.mock("@/lib/agent-engine/db/request-pool", () => ({
   }),
 }));
 vi.mock("@/lib/cadencias/worker", () => ({ processarCadencias: h.cadencia }));
+// SomaFlow: o mesmo cron termina as rodadas de decisores B2B, e elas usam o mesmo pool.
+vi.mock("@/lib/prospecting/b2b/decisores", () => ({ avancarRodadasAbertas: async () => [] }));
 vi.mock("@/lib/prospecting/worker", () => ({ tickProspecting: h.prospeccao }));
 vi.mock("@/lib/campanhas/rodada", () => ({ rodarUmaRodadaDeCampanha: h.campanha }));
 vi.mock("@/lib/channels/historico/rodada", () => ({ rodarUmaRodada: h.historico, TETO_PADRAO: {} }));

@@ -31,6 +31,10 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/lib/branding", async (original) => {
+  const { comoNoProjetoOriginal } = await import("@/tests/unit/helpers/marca-do-projeto-original");
+  return comoNoProjetoOriginal(await original<typeof import("@/lib/branding")>());
+});
 vi.mock("@/lib/env", () => ({ env: h.env }));
 vi.mock("@/lib/audit", () => ({ audit: async () => undefined }));
 vi.mock("@/lib/branding/instalacao", () => ({
