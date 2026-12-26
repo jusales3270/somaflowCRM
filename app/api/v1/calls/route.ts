@@ -30,9 +30,9 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { ApiError } from "@/lib/api/types";
 import { audit } from "@/lib/audit";
 import { requireRole } from "@/lib/auth/require-role";
-import { contatoEhPessoal } from "@/lib/inbox/contato-e-pessoal";
 import { createCallSchema, listCallsQuerySchema } from "@/lib/schemas/calls";
 import { validateRequest } from "@/lib/schemas/_validate";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { originateCall } from "@/lib/voip/ariClient";
 import { aplicarReguaDoAgenteDeVoz } from "@/lib/ai/agents/regua-do-agente-de-voz";
@@ -42,6 +42,7 @@ import {
   numeroElegivel,
   numerosDaOrganizacao,
 } from "@/lib/voip/numero-de-saida";
+import { RECUSA_DA_LIGACAO, motivoParaRecusarLigacao } from "@/lib/voip/quem-nao-recebe-ligacao";
 import {
   TRONCO_NAO_CONFIGURADO,
   troncoDaOrganizacao,
@@ -247,28 +248,34 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const supabase = await createClient();
 
-  // Ligar para pessoal é envio para fora da operação (spec 21, etapa 12): a
-  // discagem recusa como o `send` recusa — sem exceção, em todo papel que
-  // alcança esta rota. Via lead, resolve o contato do negócio antes de
-  // perguntar; sem contato ligado, não há o que vetar.
-  {
-    let contatoId: string | null = input.contactId ?? null;
-    if (!contatoId && input.leadId) {
-      const { data: negocio } = await supabase
-        .from("crm_leads")
-        .select("contact_id")
-        .eq("organization_id", activeOrg.orgId)
-        .eq("id", input.leadId)
-        .maybeSingle();
-      contatoId = ((negocio as { contact_id?: string | null } | null)?.contact_id ?? null) as
-        | string
-        | null;
+  // Quem pediu para parar, contato pessoal, anonimizado e número na lista de exclusão não
+  // recebem ligação — sem exceção, em todo papel que alcança esta rota. Via lead, resolve o
+  // contato do negócio antes de perguntar. O número também é procurado: a discagem avulsa
+  // chega sem contato, e a pessoa bloqueada é a mesma.
+  let contatoId: string | null = input.contactId ?? null;
+  if (!contatoId && input.leadId) {
+    const { data: negocio, error: negocioError } = await supabase
+      .from("crm_leads")
+      .select("contact_id")
+      .eq("organization_id", activeOrg.orgId)
+      .eq("id", input.leadId)
+      .maybeSingle();
+    if (negocioError) return fail("internal_error", negocioError.message, 500, { requestId });
+    contatoId = (negocio as { contact_id?: string | null } | null)?.contact_id ?? null;
+  }
+  try {
+    const motivo = await motivoParaRecusarLigacao(createAdminClient(), activeOrg.orgId, {
+      numero: input.toNumber,
+      contatoId,
+    });
+    if (motivo) {
+      const r = RECUSA_DA_LIGACAO[motivo];
+      return fail(r.code, r.message, r.status, { requestId });
     }
-    if (contatoId) {
-      if (await contatoEhPessoal(supabase, activeOrg.orgId, contatoId)) {
-        return fail("forbidden", "Contato marcado como pessoal.", 403, { requestId });
-      }
-    }
+  } catch (err) {
+    return fail("internal_error", err instanceof Error ? err.message : "Falha ao conferir o contato.", 500, {
+      requestId,
+    });
   }
 
   // Trunk da organização (Configurações > Trunk SIP) — fallback pro env pra

@@ -40,6 +40,16 @@ vi.mock("@/lib/audit", () => ({
   audit: vi.fn(async () => undefined),
   isServiceRoleConfigured: vi.fn(() => true),
 }));
+// Quem não recebe ligação tem prova própria em `lib/voip/quem-nao-recebe-ligacao.test.ts`.
+const recusa = vi.hoisted(() => ({ motivo: null as string | null, falha: false }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({}) }));
+vi.mock("@/lib/voip/quem-nao-recebe-ligacao", async (original) => ({
+  ...(await original<typeof import("@/lib/voip/quem-nao-recebe-ligacao")>()),
+  motivoParaRecusarLigacao: async () => {
+    if (recusa.falha) throw new Error("falha simulada");
+    return recusa.motivo;
+  },
+}));
 vi.mock("@/lib/voip/ariClient", () => ({ originateCall: vi.fn() }));
 
 const ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -495,5 +505,38 @@ describe("POST /api/v1/calls — tronco da organização", () => {
     expect(vi.mocked(originateCall)).toHaveBeenCalledWith(
       expect.objectContaining({ trunkEndpoint: TRONCO_DA_ORG }),
     );
+  });
+});
+
+describe("POST /api/v1/calls — quem não recebe ligação", () => {
+  afterEach(() => {
+    recusa.motivo = null;
+    recusa.falha = false;
+  });
+
+  it.each([
+    ["bloqueado", 403],
+    ["pessoal", 403],
+    ["excluido", 403],
+    ["anonimizado", 422],
+    ["falha", 500],
+  ])("%s → %i, sem linha criada e sem discar", async (caso, status) => {
+    vi.mocked(originateCall).mockClear();
+    vi.mocked(requireRole).mockResolvedValue({
+      ok: true,
+      user: { id: CHAMADA },
+      org: { orgId: ORG, role: "manager" },
+    } as never);
+    if (caso === "falha") recusa.falha = true;
+    else recusa.motivo = caso;
+    const f = clienteFalso({ trunk: { endpoint_name: "PJSIP/trunk-da-org", is_active: true }, numeros: NUMEROS });
+    vi.mocked(createClient).mockResolvedValue(f.cliente);
+    const { POST } = await import("@/app/api/v1/calls/route");
+
+    const res = await POST(pedido({ toNumber: "+15550009999" }) as never);
+
+    expect(res.status).toBe(status);
+    expect(f.inseridos).toHaveLength(0);
+    expect(vi.mocked(originateCall)).not.toHaveBeenCalled();
   });
 });
