@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { RECUSA_DA_LIGACAO } from "@/lib/voip/quem-nao-recebe-ligacao";
 import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/lib/api/types";
@@ -574,7 +575,8 @@ describe("envio e chamadas: herança e cercas no código", () => {
   it("POST /api/v1/calls recusa pessoal (contato ou lead)", () => {
     const src = semComentarios(fonte("app", "api", "v1", "calls", "route.ts"));
     expect(src).toMatch(/motivoParaRecusarLigacao\(/);
-    expect(src).toMatch(/forbidden/);
+    expect(src).toMatch(/RECUSA_DA_LIGACAO\[motivo\]/);
+    expect(RECUSA_DA_LIGACAO.pessoal).toMatchObject({ code: "forbidden", status: 403 });
   });
 
   it("as TRÊS leituras escondem pessoal pela mesma régua do campo calculado", () => {

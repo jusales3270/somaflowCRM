@@ -2,7 +2,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { hashDoEndereco } from "@/lib/campanhas/exclusoes";
 import { phoneLookupVariants } from "@/lib/channels/phone-variants";
-import { motivoParaNaoLigar, type MotivoParaNaoLigar } from "@/lib/cold-call/regras";
+
+import { motivoParaNaoLigar, type MotivoParaNaoLigar } from "./motivo-para-nao-ligar";
 
 export type MotivoDaRecusa = MotivoParaNaoLigar | "excluido";
 
