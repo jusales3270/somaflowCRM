@@ -6,9 +6,11 @@ import { verifyCadenciaLink } from "./token";
 import { processarCadencias } from "./worker";
 import type { Passo } from "./tipos";
 
-const mocks = vi.hoisted(() => ({ modulo: vi.fn(), empresa: vi.fn(), enviar: vi.fn(), atividade: vi.fn() }));
+const mocks = vi.hoisted(() => ({ modulo: vi.fn(), empresa: vi.fn(), enviar: vi.fn(), atividade: vi.fn(), caixa: vi.fn(), pelaCaixa: vi.fn(), recebe: vi.fn() }));
 vi.mock("@/lib/instalacao/modulos", () => ({ moduloLigado: mocks.modulo }));
 vi.mock("./modulo", () => ({ cadenciasLigadas: mocks.empresa }));
+vi.mock("./caixa", async (original) => ({ ...(await original<object>()), abrirCaixa: mocks.caixa, enviarPelaCaixa: mocks.pelaCaixa }));
+vi.mock("@/lib/email/dominio-recebe", () => ({ dominioRecebe: mocks.recebe }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn() }));
 vi.mock("@/lib/tarefas/atividade", () => ({ registraAtividadeDaTarefa: mocks.atividade }));
 vi.mock("@/lib/email/roteador", () => ({ sendEmail: mocks.enviar }));
@@ -101,6 +103,43 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("INTERNAL_SECRET", "segredo-sintetico-para-provar-o-motor");
   mocks.modulo.mockResolvedValue(true); mocks.empresa.mockResolvedValue(true); mocks.enviar.mockResolvedValue({ ok: true, via: "smtp" });
+  mocks.caixa.mockResolvedValue(null); mocks.pelaCaixa.mockResolvedValue({ ok: true, via: "smtp" }); mocks.recebe.mockResolvedValue(true);
+});
+describe("cadência pela caixa da prospecção", () => {
+  const caixa = { endereco: "contato@prospeccao.test" };
+  it("sai pela caixa, com o Message-ID que a leitura reconhece, e não pelo e-mail do sistema", async () => {
+    mocks.caixa.mockResolvedValue(caixa);
+    const b = bancada();
+    expect((await processarCadencias(b.admin, agora, "r")).emailsEnviados).toBe(1);
+    expect(mocks.enviar).not.toHaveBeenCalled();
+    const [, mensagem] = mocks.pelaCaixa.mock.calls[0]!;
+    expect(mensagem.messageId).toMatch(new RegExp(`^<cad\\.${id(1)}\\.[0-9a-f]{16}@prospeccao\\.test>$`));
+    expect(mensagem.emRespostaA).toBeUndefined();
+    expect(mensagem.headers["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+  });
+  it("caixa que não abre não cai no e-mail do sistema: tenta de novo depois", async () => {
+    mocks.caixa.mockRejectedValue(new Error("senha"));
+    const b = bancada();
+    expect(await processarCadencias(b.admin, agora, "r")).toMatchObject({ falhas: 1, emailsEnviados: 0 });
+    expect(mocks.enviar).not.toHaveBeenCalled();
+    expect(b.inscricao).toMatchObject({ status: "ativa", envio_pendente_passo_id: null });
+  });
+  it("destinatário recusado na hora para como devolução", async () => {
+    mocks.caixa.mockResolvedValue(caixa);
+    mocks.pelaCaixa.mockResolvedValue({ ok: false, error: "recipient_rejected", details: "550", via: "smtp" });
+    const b = bancada();
+    expect((await processarCadencias(b.admin, agora, "r")).paradas).toBe(1);
+    expect(b.inscricao).toMatchObject({ status: "parada", motivo_parada: "bounce" });
+  });
+  it("domínio que não recebe para antes de enviar; DNS que não respondeu não impede", async () => {
+    mocks.recebe.mockResolvedValue(false);
+    const b = bancada();
+    expect((await processarCadencias(b.admin, agora, "r")).paradas).toBe(1);
+    expect(b.inscricao.motivo_parada).toBe("bounce");
+    expect(mocks.enviar).not.toHaveBeenCalled();
+    mocks.recebe.mockResolvedValue(null);
+    expect((await processarCadencias(bancada().admin, agora, "r")).emailsEnviados).toBe(1);
+  });
 });
 describe("efeitos do worker de cadências", () => {
   it.each(["contacts", "crm_leads"] as const)("retries a failed %s read before deciding whether to send", async (table) => {

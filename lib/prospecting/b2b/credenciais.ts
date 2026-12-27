@@ -1,5 +1,5 @@
 /**
- * As chaves dos provedores da prospecção B2B (CNPJá, Treg), uma por organização e
+ * As chaves dos provedores da prospecção B2B (CNPJá, Treg, Serper), uma por organização e
  * provedor, em `prospecting_provider_credentials` (migration 9002).
  *
  * Cifradas por `fn_encrypt_oauth` (via `lib/webhooks/secrets`), como a chave do
@@ -11,10 +11,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type pg from "pg";
 
 import { decryptWebhookSecret, encryptWebhookSecret } from "@/lib/webhooks/secrets";
+import { validarCredencialSerper } from "@/lib/prospecting/provedor-serper";
 import { saldoDaCnpja } from "./cnpja";
 import { testarTokenDoTreg } from "./treg";
 
-export type ProvedorB2b = "cnpja" | "treg";
+export type ProvedorB2b = "cnpja" | "treg" | "serper";
+const NOME: Record<ProvedorB2b, string> = { cnpja: "CNPJá", treg: "Treg", serper: "Serper" };
 
 export class ErroDeCredencial extends Error {
   constructor(
@@ -42,6 +44,9 @@ export interface EstadoDaCredencial {
  */
 export const PRECO_PADRAO_DO_CREDITO_CNPJA = 39.99 / 2500;
 
+/** O crédito da Serper no menor pacote (US$ 50 por 50 mil), a cerca de R$ 5,50 por dólar; `set_price` troca. */
+export const PRECO_PADRAO_DO_CREDITO_SERPER = 0.0055;
+
 export async function estadoDasCredenciais(
   db: pg.Pool | pg.PoolClient,
   org: string,
@@ -55,7 +60,7 @@ export async function estadoDasCredenciais(
     "select provider,last4,verified_at,preco_unidade_brl from prospecting_provider_credentials where organization_id=$1",
     [org],
   );
-  return (["cnpja", "treg"] as const).map((provider) => {
+  return (["cnpja", "treg", "serper"] as const).map((provider) => {
     const linha = rows.find((r) => r.provider === provider);
     return {
       provider,
@@ -78,7 +83,7 @@ export async function lerCredencial(
     [org, provider],
   );
   const cifrada = rows[0]?.credential_encrypted;
-  const nome = provider === "cnpja" ? "CNPJá" : "Treg";
+  const nome = NOME[provider];
   if (!cifrada) throw new ErroDeCredencial(`Configure a chave da ${nome} antes de continuar.`);
   const chave = await decryptWebhookSecret(admin, cifrada.toString("hex"));
   if (!chave) throw new ErroDeCredencial(`Não foi possível abrir a chave da ${nome}. Salve-a de novo.`);
@@ -88,12 +93,16 @@ export async function lerCredencial(
 /**
  * Confere a chave no provedor sem gastar nada: na CNPJá, o saldo de créditos
  * ("1.250 créditos disponíveis"); no Treg, uma leitura que só responde a token
- * válido (o saldo do Treg mora no painel dele).
+ * válido (o saldo do Treg mora no painel dele). A Serper não tem rota grátis: gasta 1 crédito.
  */
 export async function testarChave(provider: ProvedorB2b, chave: string): Promise<{ detalhe: string }> {
   if (provider === "cnpja") {
     const { creditos } = await saldoDaCnpja(chave);
     return { detalhe: `${creditos.toLocaleString("pt-BR")} créditos disponíveis` };
+  }
+  if (provider === "serper") {
+    await validarCredencialSerper(chave);
+    return { detalhe: "Chave da Serper válida" };
   }
   await testarTokenDoTreg(chave);
   return { detalhe: "Token do Treg válido" };
@@ -134,7 +143,8 @@ export async function precoDaUnidade(db: pg.Pool | pg.PoolClient, org: string, p
   );
   const preco = rows[0]?.preco_unidade_brl;
   if (preco != null) return Number(preco);
-  return provider === "cnpja" ? PRECO_PADRAO_DO_CREDITO_CNPJA : 0;
+  if (provider === "cnpja") return PRECO_PADRAO_DO_CREDITO_CNPJA;
+  return provider === "serper" ? PRECO_PADRAO_DO_CREDITO_SERPER : 0;
 }
 
 export async function definirPrecoDaUnidade(

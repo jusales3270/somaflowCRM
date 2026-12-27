@@ -26,6 +26,7 @@ const negocio = (i: number, decisor = true): NegocioDaLista => ({
     uf: "SP",
     decisor: decisor ? { id: `d${i}`, cargo: "Diretor", guardar_ate: "2027-06-01T00:00:00.000Z" } : null,
   },
+  sinal: null,
   todos: { telefones: [], emails: [] },
 });
 

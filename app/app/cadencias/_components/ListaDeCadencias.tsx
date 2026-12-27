@@ -71,7 +71,7 @@ export function ListaDeCadencias() {
       <div className="flex gap-2 rounded-md border border-info/30 bg-info-bg p-3 text-xs text-info-fg">
         <Info size={14} aria-hidden className="mt-0.5 shrink-0" />
         <span>
-          {t("O envio usa o e-mail da instalação. Respostas e devoluções ainda precisam ser acompanhadas pela equipe.")}
+          {t("Com a caixa da prospecção ligada, quem responde ou não existe sai da sequência sozinho. Sem ela, o envio usa o e-mail da instalação e a equipe acompanha as respostas.")}
         </span>
       </div>
 

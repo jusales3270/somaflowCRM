@@ -9,6 +9,7 @@ const empresa = (extra: Partial<EmpresaB2b> = {}, cnpj = "12345678000195") => ({
   selected: true,
   score: null,
   score_band: null,
+  sinais_buscados: false,
   data: {
     cnpj,
     razao_social: "METAL FORTE LTDA",

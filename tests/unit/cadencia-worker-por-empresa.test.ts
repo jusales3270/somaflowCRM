@@ -32,6 +32,9 @@ import type { createAdminClient } from "@/lib/supabase/admin";
 
 const mocks = vi.hoisted(() => ({ instalacao: vi.fn(), enviar: vi.fn() }));
 
+// Empresas sem caixa da prospecção e domínio que recebe: os dois têm teste próprio.
+vi.mock("@/lib/cadencias/caixa", () => ({ abrirCaixa: async () => null }));
+vi.mock("@/lib/email/dominio-recebe", () => ({ dominioRecebe: async () => true }));
 vi.mock("@/lib/instalacao/modulos", () => ({ moduloLigado: mocks.instalacao }));
 vi.mock("@/lib/email/roteador", () => ({ sendEmail: mocks.enviar }));
 vi.mock("@/lib/ai/dispatcher/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true, count: 1 }) }));

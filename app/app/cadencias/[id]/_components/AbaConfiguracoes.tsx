@@ -97,7 +97,7 @@ export function AbaConfiguracoes({ configuracao: c, somenteLeitura, onMudar }: P
         <Secao icone={<StopCircle size={16} aria-hidden />} titulo={t("Quando a cadência para")}>
           <Linha id="descadastro" rotulo={t("Quando o destinatário se descadastrar")} ajuda={t("O descadastro interrompe todas as cadências deste contato nesta empresa.")} marcado travado onMudar={() => {}} />
           <Linha id="ganho-perdido" rotulo={t("Quando o card for para ganho ou perdido")} ajuda={t("Conferido antes de executar o próximo passo.")} marcado={c.paradas.ganhoOuPerdido} onMudar={(v) => onMudar({ ...c, paradas: { ...c.paradas, ganhoOuPerdido: v } })} />
-          <p className="text-xs text-text-muted">{t("Este módulo não detecta respostas nem devoluções do provedor. A retirada manual está na aba Inscrições e atividade.")}</p>
+          <p className="text-xs text-text-muted">{t("Com a caixa da prospecção ligada, resposta e devolução param a sequência sempre. Sem ela, a retirada é manual, na aba Inscrições e atividade.")}</p>
         </Secao>
       </fieldset>
     </div>

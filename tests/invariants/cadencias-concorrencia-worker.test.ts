@@ -10,6 +10,8 @@ import { GOV_ORG, GOV_CONTACT_1, GOV_LEAD, GOV_MANAGER, seedGov, sql } from "./g
 import { adminEmConexao, ateCondicao, barreira, esperarBarreira, novaConexaoDeCadencias, sessaoEmConexao, sqlDestinatarioDaInscricao } from "../support/cadencias-pg";
 
 const estado = vi.hoisted(() => ({ admin: null as unknown, sessao: null as unknown, receiver: "" }));
+// `synthetic.test` não existe no DNS; a conferência do domínio tem teste próprio.
+vi.mock("@/lib/email/dominio-recebe", () => ({ dominioRecebe: async () => true }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => estado.admin }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => estado.sessao }));
 vi.mock("@/lib/auth/require-role", () => ({ requireRole: async () => ({ ok: true, user: { id: "cccccccc-1111-4000-8000-000000000004", idioma: "pt-BR" }, org: { orgId: "cccccccc-0000-4000-8000-000000000001", role: "manager" } }) }));

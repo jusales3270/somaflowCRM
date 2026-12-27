@@ -48,6 +48,10 @@ begin
        and not exists (
          select 1 from public.voice_calls v
           where v.organization_id = c.organization_id and v.contact_id = c.id and v.answered_at is not null)
+       -- Resposta por e-mail (a tabela nasce na 9005, logo depois).
+       and not exists (
+         select 1 from public.prospecting_mailbox_messages e
+          where e.organization_id = c.organization_id and e.contact_id = c.id and e.tipo = 'resposta')
        and not exists (
          select 1 from public.calendar_appointments a
           where a.organization_id = c.organization_id and a.contact_id = c.id)

@@ -104,6 +104,7 @@ export async function levarParaOFunil(
         tags: n.etiquetas,
         source: ORIGEM_B2B,
         external_id: n.cnpj,
+        ...(n.sinal ? { source_metadata: { sinal: n.sinal } } : {}),
         via_planilha: true,
       });
       criados += 1;

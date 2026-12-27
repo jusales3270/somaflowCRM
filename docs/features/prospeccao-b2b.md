@@ -118,3 +118,15 @@ O B2B **não envia mensagem a ninguém**: quem aborda decide como (ligação, e-
 
 - Ligar o contato levado para o funil à ficha do módulo "Empresas e pessoas".
 - Levar também o segundo e o terceiro decisor da mesma empresa (hoje vai um por negócio).
+
+## Sinais de compra
+
+**Buscar sinais de compra** procura na web, dos últimos 6 meses, se cada empresa marcada está contratando, ampliando, investindo ou se certificando. Custa 1 crédito da Serper por empresa e não busca a mesma duas vezes na lista.
+
+Sem IA: o resultado só entra se citar a empresa pelo nome próprio (com uma palavra só, a cidade tem de aparecer junto) e o título casar com uma das categorias. Notícia de demissão, falência ou recuperação judicial descarta o resultado. Cada sinal mostra a fonte e tem × para descartar: **confira antes de levar ao funil**, porque ele vai para o e-mail.
+
+No funil, o sinal vira a variável `{{sinal}}` da cadência, com uma frase fixa por tipo e validade de 90 dias.
+
+## Placar
+
+No topo da tela, das empresas levadas ao funil nos últimos 90 dias: e-mail entregue, responderam, reuniões marcadas (sem as canceladas) e realizadas, e o custo por reunião realizada. Conta por empresa. Resposta e devolução dependem da caixa da prospecção; reunião realizada, de marcar o compromisso como concluído. O custo soma CNPJá, Treg e Serper, sem telefonia, IA nem tempo da equipe.

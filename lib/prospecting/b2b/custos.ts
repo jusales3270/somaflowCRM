@@ -1,5 +1,5 @@
 /**
- * O livro de custo dos provedores EXTERNOS da prospecção B2B (CNPJá, Treg), em
+ * O livro de custo dos provedores EXTERNOS da prospecção B2B (CNPJá, Treg, Serper), em
  * `prospecting_provider_costs` (migration 9003). A tela Uso e orçamento lê pela
  * `fn_custo_dos_provedores`.
  *
@@ -17,7 +17,7 @@ import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface LancamentoDeCusto {
-  provider: "cnpja" | "treg";
+  provider: "cnpja" | "treg" | "serper";
   operacao: string;
   unidades: number;
   custoUsdMicro?: number | null;
@@ -58,7 +58,7 @@ export async function registrarCusto(
   }
 }
 
-/** R$ (em centavos) das unidades da CNPJá ao preço do crédito da organização. */
+/** R$ (em centavos) das unidades da CNPJá e da Serper ao preço do crédito da organização. */
 export function centavosDosCreditos(creditos: number, precoDoCredito: number): number {
   return Math.round(creditos * precoDoCredito * 100 * 10000) / 10000;
 }
@@ -68,7 +68,7 @@ const numero = z.coerce.number();
 export const custoDosProvedoresSchema = z.object({
   provedores: z.array(
     z.object({
-      provider: z.enum(["cnpja", "treg"]),
+      provider: z.enum(["cnpja", "treg", "serper"]),
       chamadas: numero,
       unidades: numero,
       custo_usd_micro: numero,

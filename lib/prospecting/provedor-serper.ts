@@ -248,3 +248,20 @@ export const provedorSerper: ProvedorDeBusca = {
 export async function validarCredencialSerper(chave: string): Promise<void> {
   await pedir(chave, "/search", { q: "google", num: 1 });
 }
+
+export interface ResultadoDaWeb {
+  titulo: string;
+  trecho: string;
+  url: string;
+}
+
+/** Busca na web dos últimos 6 meses, no Brasil (1 crédito). Usada pelos sinais de compra da lista por CNPJ. */
+export async function buscarNaWebPelaSerper(chave: string, q: string): Promise<ResultadoDaWeb[]> {
+  const corpo = await pedir(chave, "/search", { q, gl: "br", hl: "pt-br", num: 10, tbs: "qdr:m6" });
+  const lista = (corpo as { organic?: unknown } | null)?.organic;
+  return (Array.isArray(lista) ? lista : []).flatMap((r: { title?: unknown; snippet?: unknown; link?: unknown } | null) =>
+    typeof r?.title === "string" && typeof r.link === "string"
+      ? [{ titulo: r.title, trecho: typeof r.snippet === "string" ? r.snippet : "", url: r.link }]
+      : [],
+  );
+}

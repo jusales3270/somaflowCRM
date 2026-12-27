@@ -16,9 +16,17 @@ export const VARIAVEIS_DO_EMAIL: VariavelDoEmail[] = [
   { chave: "nome", rotulo: "Nome completo", exemplo: "Mariana Souza" },
   { chave: "segmento", rotulo: "Segmento", exemplo: "Papel e celulose" },
   { chave: "vendedor", rotulo: "Nome do vendedor", exemplo: "Luiz" },
+  // Só nos negócios que vieram da lista por CNPJ: lá o título é a empresa e o sinal tem fonte.
+  { chave: "empresa", rotulo: "Empresa (lista por CNPJ)", exemplo: "Metal Forte" },
+  { chave: "sinal", rotulo: "Sinal de compra (lista por CNPJ)", exemplo: "vi que vocês estão com vaga aberta" },
 ];
 
-const PADRAO = /\{\{\s*([a-z_]+)\s*\}\}/g;
+/**
+ * `{{chave}}` ou `{{chave|texto reserva}}`. A reserva entra quando falta o dado: sem ela, o e-mail não sai
+ * com a lacuna à mostra, ele para. É o jeito de usar o sinal numa lista em que nem toda empresa tem um.
+ */
+export const PADRAO_DE_VARIAVEL = /\{\{\s*([a-z_]+)\s*(?:\|([^{}]*))?\}\}/g;
+const PADRAO = PADRAO_DE_VARIAVEL;
 
 /** Troca `{{chave}}` pelo exemplo; variável desconhecida fica visível como está. */
 export function renderizarExemplo(texto: string): string {

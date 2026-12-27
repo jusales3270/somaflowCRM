@@ -51,10 +51,10 @@ const credencial = z.string().trim().min(8).max(500);
 export const b2bInputSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("configure_credential"),
-    provider: z.enum(["cnpja", "treg"]),
+    provider: z.enum(["cnpja", "treg", "serper"]),
     api_key: credencial,
   }),
-  z.object({ action: z.literal("test_credential"), provider: z.enum(["cnpja", "treg"]) }),
+  z.object({ action: z.literal("test_credential"), provider: z.enum(["cnpja", "treg", "serper"]) }),
   z.object({ action: z.literal("suggest_cnae"), descricao: z.string().trim().min(3).max(500) }),
   z.object({
     action: z.literal("search"),
@@ -69,10 +69,10 @@ export const b2bInputSchema = z.discriminatedUnion("action", [
     selected: z.boolean(),
     company_ids: z.array(z.string().uuid()).min(1).max(1000),
   }),
-  /** R$ por crédito da CNPJá (o plano de quem assina); `null` volta ao padrão. */
+  /** R$ por crédito da CNPJá ou da Serper (o plano de quem assina); `null` volta ao padrão. */
   z.object({
     action: z.literal("set_price"),
-    provider: z.literal("cnpja"),
+    provider: z.enum(["cnpja", "serper"]),
     preco_unidade_brl: z.number().min(0).max(10).nullable(),
   }),
   /** Nota de aderência pelo Jev para as empresas ainda sem nota da busca. */
@@ -96,6 +96,9 @@ export const b2bInputSchema = z.discriminatedUnion("action", [
     conferir: z.boolean().default(false),
     pipeline_id: z.string().uuid().optional(),
   }),
+  /** Sinais de compra na web para um lote das empresas marcadas (1 crédito da Serper por empresa). */
+  z.object({ action: z.literal("find_signals"), id: z.string().uuid() }),
+  z.object({ action: z.literal("signal_remove"), signal_id: z.string().uuid() }),
   /** Remove o decisor e não o busca de novo (supressão). */
   z.object({ action: z.literal("contact_remove"), contact_id: z.string().uuid() }),
 ]);

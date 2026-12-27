@@ -64,7 +64,7 @@ function getTransport(config: SmtpConfig) {
   });
   return transporter;
 }
-function classify(error: unknown): EmailDeliveryError {
+export function classificarErroDeSmtp(error: unknown): EmailDeliveryError {
   const value = error as { code?: string; responseCode?: number; command?: string };
   if (value.responseCode === 429 || value.code === "ETIMEDOUT") return "rate_limited";
   if (value.responseCode === 550 || value.responseCode === 553) {
@@ -92,7 +92,7 @@ export async function sendEmail(args: SendArgs): Promise<SendResult> {
   } catch (error) {
     return {
       ok: false,
-      error: classify(error),
+      error: classificarErroDeSmtp(error),
       details: error instanceof Error ? error.message : "SMTP send failed",
     };
   }

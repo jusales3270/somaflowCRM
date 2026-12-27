@@ -20,9 +20,13 @@
  *    PARA com `motivo_parada='falha'`, visível na aba Atividade, em vez de
  *    pular o passo em silêncio.
  *
- * `configuracao.paradas.ganhoOuPerdido` é a única parada automática hoje
- * (lê `crm_leads.status`). `respondeu`/`bounce` exigem infra que não existe
- * (webhook de resposta / de bounce do provedor) — mesmo motivo do ramo acima.
+ * Paradas automáticas: `configuracao.paradas.ganhoOuPerdido` (lê `crm_leads.status`)
+ * e, no SomaFlow, resposta e devolução, sempre que a empresa tem a CAIXA DA
+ * PROSPECÇÃO (`./caixa.ts`): quem as detecta é o cron `prospeccao-respostas`
+ * (`./leitura-da-caixa.ts`), e elas não são opção da cadência.
+ *
+ * Antes do PRIMEIRO e-mail, o endereço é conferido: domínio que não recebe, ou
+ * endereço que já devolveu, para a inscrição sem gastar reputação.
  *
  * ═══ Teto diário de envio (migration 9249) ═══
  * O transporte de e-mail é ÚNICO por instalação (`lib/email/roteador.ts`) —
@@ -43,6 +47,9 @@ import { avancarDiasUteis } from "./dias-uteis";
 import { passoParaExecutar, primeiroDoLado, proximoIrmao } from "./proximo-passo";
 import { renderizarComLead } from "./renderizar";
 import { signCadenciaLink } from "./token";
+import { abrirCaixa, enviarPelaCaixa, idDaMensagem } from "./caixa";
+import { sinalParaOEmail } from "@/lib/prospecting/b2b/sinal-do-negocio";
+import { dominioRecebe } from "@/lib/email/dominio-recebe";
 import type { Cadencia, Passo } from "./tipos";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
 import { nomeDoContato } from "@/lib/contacts/rotulo-do-contato";
@@ -169,25 +176,33 @@ async function executarPassoEmail(
     contato: { name: string | null };
     nomeDoVendedor: string | null;
     emailDoVendedor: string | null;
+    empresa: string | null;
+    sinal: string | null;
     requestId: string;
   },
 ): Promise<{ ok: boolean; erro?: string }> {
-  const { inscricao, cadencia, contato, nomeDoVendedor, emailDoVendedor } = ctx;
+  const { inscricao, cadencia, contato, nomeDoVendedor, emailDoVendedor, empresa, sinal } = ctx;
+  // Antes da reserva: caixa que não abre é erro repetível, e nada foi enviado ainda.
+  const caixa = await abrirCaixa(admin, inscricao.organization_id);
 
   const assunto = passo.mesmaConversa
-    ? renderizarComLead(assuntoDaResposta(cadencia.passos, inscricao.ultimo_email_passo_id), { nomeDoContato: contato.name, nomeDoVendedor, segmento: cadencia.configuracao.tagDoSegmento })
+    ? renderizarComLead(assuntoDaResposta(cadencia.passos, inscricao.ultimo_email_passo_id), { nomeDoContato: contato.name, nomeDoVendedor, segmento: cadencia.configuracao.tagDoSegmento, empresa, sinal })
     : renderizarComLead(passo.assunto, {
         nomeDoContato: contato.name,
         nomeDoVendedor,
         segmento: cadencia.configuracao.tagDoSegmento,
+        empresa,
+        sinal,
       });
   const corpoRenderizado = renderizarComLead(passo.corpo, {
     nomeDoContato: contato.name,
     nomeDoVendedor,
     segmento: cadencia.configuracao.tagDoSegmento,
+    empresa,
+    sinal,
   });
 
-  if (/\{\{\s*[a-z_]+\s*\}\}/.test(`${assunto}\n${corpoRenderizado}`)) return { ok: false, erro: "cadencia_variable_missing" };
+  if (/\{\{[^{}]*\}\}/.test(`${assunto}\n${corpoRenderizado}`)) return { ok: false, erro: "cadencia_variable_missing" };
 
   const linkPixel = signCadenciaLink({
     enrollment_id: inscricao.id,
@@ -225,20 +240,32 @@ async function executarPassoEmail(
       ? `<p>Você autorizou a contagem de abertura deste e-mail. Ela pode ser revogada com o descadastro.</p><img src="${urlPixel}" width="1" height="1" alt="" style="display:none" />`
       : "");
 
-  const resultado = await sendEmail({
+  const comum = {
     to: destinatario.data.email,
     subject: assunto || "(sem assunto)",
     html,
     text: `${corpoRenderizado}\n\n---\nNão quer mais receber estes e-mails? ${urlDescadastro}`,
-    fromName: nomeDoVendedor ?? undefined,
-    replyTo: emailDoVendedor ?? undefined,
     // RFC 8058: o provedor de e-mail faz POST nesta URL, sem cookie; o GET só mostra a confirmação.
     headers: { "List-Unsubscribe": `<${urlDescadastro}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
-    tags: [
-      { name: "cadencia_id", value: inscricao.cadence_id },
-      { name: "enrollment_id", value: inscricao.id },
-    ],
-  });
+  };
+  const resultado = caixa
+    ? await enviarPelaCaixa(caixa, {
+        ...comum,
+        // A resposta volta para a própria caixa, que é onde ela é lida: sem `Reply-To` para outro lugar.
+        messageId: idDaMensagem(inscricao.id, passo.id, caixa.endereco),
+        ...(passo.mesmaConversa && inscricao.ultimo_email_passo_id
+          ? { emRespostaA: idDaMensagem(inscricao.id, inscricao.ultimo_email_passo_id, caixa.endereco) }
+          : {}),
+      })
+    : await sendEmail({
+        ...comum,
+        fromName: nomeDoVendedor ?? undefined,
+        replyTo: emailDoVendedor ?? undefined,
+        tags: [
+          { name: "cadencia_id", value: inscricao.cadence_id },
+          { name: "enrollment_id", value: inscricao.id },
+        ],
+      });
 
   if (!resultado.ok) {
     logger.error("[cadencia-worker] envio de e-mail falhou", {
@@ -356,13 +383,13 @@ async function processarInscricao(admin: Admin, inscricao: InscricaoRow, agora: 
 
     const { data: contatoRow, error: contactError } = await admin
       .from("contacts")
-      .select("email, name, display_name, is_anonymized, is_blocked, is_personal, consent")
+      .select("email, name, display_name, is_anonymized, is_blocked, is_personal, consent, source_metadata")
       .eq("id", inscricao.contact_id)
       .eq("organization_id", inscricao.organization_id)
       .maybeSingle();
     if (contactError) throw new Error("cadencia_processing_failed");
     const contato = contatoRow as
-      | { email: string | null; name: string | null; display_name: string | null; is_anonymized: boolean; is_blocked: boolean; is_personal: boolean; consent: unknown }
+      | { email: string | null; name: string | null; display_name: string | null; is_anonymized: boolean; is_blocked: boolean; is_personal: boolean; consent: unknown; source_metadata?: { email_invalido?: unknown } | null }
       | null;
     if (!contato || !contato.email || contato.is_anonymized) {
       await pararInscricao(admin, inscricao, "sem_email");
@@ -374,15 +401,22 @@ async function processarInscricao(admin: Admin, inscricao: InscricaoRow, agora: 
       return { desfecho: "parada" as const };
     }
 
+    const endereco = contato.email.trim().toLowerCase();
+    if (contato.source_metadata?.email_invalido === endereco || (inscricao.emails_enviados === 0 && (await dominioRecebe(endereco)) === false)) {
+      await pararInscricao(admin, inscricao, "bounce", "cadencia_email_nao_recebe");
+      return { desfecho: "parada" as const };
+    }
+
     let nomeDoVendedor: string | null = null;
     let emailDoVendedor: string | null = null;
     const { data: leadRow } = await admin
       .from("crm_leads")
-      .select("owner_user_id")
+      .select("owner_user_id, title, source, source_metadata")
       .eq("id", inscricao.lead_id)
       .eq("organization_id", inscricao.organization_id)
       .maybeSingle();
-    const ownerId = (leadRow as { owner_user_id: string | null } | null)?.owner_user_id;
+    const negocio = leadRow as { owner_user_id: string | null; title?: string; source?: string; source_metadata?: unknown } | null;
+    const ownerId = negocio?.owner_user_id;
     if (ownerId) {
       try {
         const { data } = await admin.auth.admin.getUserById(ownerId);
@@ -399,12 +433,18 @@ async function processarInscricao(admin: Admin, inscricao: InscricaoRow, agora: 
       contato: { name: nomeDoContato(contato) },
       nomeDoVendedor,
       emailDoVendedor,
+      ...sinalParaOEmail(negocio, agora),
       requestId,
     });
 
     if (!envio.ok && envio.erro === "cadencia_desligada") {
       await liberarSemAvancar(admin, inscricao, agora, 60);
       return { desfecho: "adiada" as const };
+    }
+    if (envio.erro === "recipient_rejected") {
+      // O servidor de destino recusou na hora: é a devolução, só que sem o e-mail de volta.
+      await pararInscricao(admin, inscricao, "bounce", envio.erro);
+      return { desfecho: "parada" as const };
     }
     if (!envio.ok) {
       await pararInscricao(admin, inscricao, "falha", envio.erro ?? "send_failed");
@@ -570,7 +610,7 @@ async function concluirInscricao(admin: Admin, inscricao: InscricaoRow) {
 async function pararInscricao(
   admin: Admin,
   inscricao: InscricaoRow,
-  motivo: "sem_email" | "ganho_ou_perdido" | "falha",
+  motivo: "sem_email" | "ganho_ou_perdido" | "bounce" | "falha",
   erro?: string,
 ) {
   const agora = new Date().toISOString();

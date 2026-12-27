@@ -17,6 +17,7 @@ import { telefonesSuprimidos } from "@/lib/prospecting/store";
 
 import { listarContatos, type ContatoB2b } from "./decisores";
 import type { EmpresaB2b, MotivoForaDoFunil } from "./schema";
+import { listarSinais, type Sinal } from "./sinais";
 import { listarEmpresas } from "./store";
 
 /** `source` do contato e do negócio; com o CNPJ em `external_id`, a mesma empresa não entra duas vezes. */
@@ -39,6 +40,8 @@ export interface NegocioDaLista {
     uf: string | null;
     decisor: { id: string; cargo: string | null; guardar_ate: string } | null;
   };
+  /** O sinal de compra que ficou na lista, para a variável `{{sinal}}` da cadência. */
+  sinal: { tipo: Sinal["tipo"]; titulo: string; url: string; achado_em: string } | null;
   /** Todos os números e e-mails da empresa e do decisor: um pedido para parar em qualquer um vale. */
   todos: { telefones: string[]; emails: string[] };
 }
@@ -60,7 +63,7 @@ export function decisorDoNegocio<T extends Pick<Decisor, "telefone">>(decisores:
   return decisores.find((d) => normalizeProspectPhone(d.telefone ?? "")) ?? decisores[0] ?? null;
 }
 
-export function negocioDaEmpresa(linha: LinhaDaEmpresa, decisores: readonly Decisor[]): NegocioDaLista {
+export function negocioDaEmpresa(linha: LinhaDaEmpresa, decisores: readonly Decisor[], sinal?: Sinal): NegocioDaLista {
   const e: EmpresaB2b = linha.data;
   const titulo = (e.nome_fantasia || e.razao_social).trim().slice(0, 200);
   const decisor = decisorDoNegocio(decisores);
@@ -81,6 +84,7 @@ export function negocioDaEmpresa(linha: LinhaDaEmpresa, decisores: readonly Deci
       [e.porte && `Porte: ${e.porte}`, e.cidade && `${e.cidade}/${e.uf ?? ""}`].filter(Boolean).join(" · "),
       decisor && `Falar com: ${decisor.cargo ?? "quem decide"}${doDecisor ? "" : " (telefone geral da empresa)"}`,
       e.dominio && `Site: ${e.dominio}`,
+      sinal && `Sinal de compra: ${sinal.titulo} (${sinal.url})`,
     ]
       .filter(Boolean)
       .join("\n"),
@@ -100,6 +104,9 @@ export function negocioDaEmpresa(linha: LinhaDaEmpresa, decisores: readonly Deci
         ? { id: decisor.id, cargo: decisor.cargo, guardar_ate: new Date(decisor.expires_at).toISOString() }
         : null,
     },
+    sinal: sinal
+      ? { tipo: sinal.tipo, titulo: sinal.titulo, url: sinal.url, achado_em: new Date(sinal.created_at).toISOString() }
+      : null,
     todos: {
       telefones: unicos([...daEmpresa, ...decisores.map((d) => normalizeProspectPhone(d.telefone ?? ""))]),
       emails: unicos([...emailsDaEmpresa, ...decisores.map((d) => email(d.email))]),
@@ -147,10 +154,16 @@ export function separar(
 
 /** Lê a lista e o que o banco sabe dela. Falha de leitura LANÇA: não saber quem pediu para sair não é licença. */
 export async function conferirParaOFunil(db: pg.Pool | pg.PoolClient, org: string, searchId: string) {
-  const [empresas, contatos] = await Promise.all([listarEmpresas(db, org, searchId), listarContatos(db, org, searchId)]);
+  const [empresas, contatos, sinais] = await Promise.all([
+    listarEmpresas(db, org, searchId),
+    listarContatos(db, org, searchId),
+    listarSinais(db, org, searchId),
+  ]);
+  // O primeiro de cada empresa, que é o mais forte.
+  const sinalDa = new Map([...sinais].reverse().map((s) => [s.company_id, s]));
   const porEmpresa = new Map<string, ContatoB2b[]>();
   for (const c of contatos) porEmpresa.set(c.company_id, [...(porEmpresa.get(c.company_id) ?? []), c]);
-  const negocios = empresas.filter((e) => e.selected).map((e) => negocioDaEmpresa(e, porEmpresa.get(e.id) ?? []));
+  const negocios = empresas.filter((e) => e.selected).map((e) => negocioDaEmpresa(e, porEmpresa.get(e.id) ?? [], sinalDa.get(e.id)));
 
   const telefones = unicos(negocios.flatMap((n) => n.todos.telefones));
   const variantes = unicos(telefones.flatMap((t) => phoneLookupVariants(t)));

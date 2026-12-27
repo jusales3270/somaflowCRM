@@ -9,13 +9,18 @@
  * menos enganoso que um espaço em branco silencioso ("Vi que a  atua em...").
  * `segmento` resolve pela tag da PRÓPRIA cadência (`configuracao.tagDoSegmento`),
  * que é dado real e já existe — não precisa de coluna nova.
+ *
+ * SomaFlow: `empresa` e `sinal` resolvem nos negócios da lista por CNPJ, e `{{chave|reserva}}` dá o texto
+ * de quem não tem o dado.
  */
-const PADRAO = /\{\{\s*([a-z_]+)\s*\}\}/g;
+import { PADRAO_DE_VARIAVEL } from "./variaveis";
 
 export interface DadosParaRenderizar {
   nomeDoContato: string | null;
   nomeDoVendedor: string | null;
   segmento: string;
+  empresa?: string | null;
+  sinal?: string | null;
 }
 
 export function renderizarComLead(texto: string, dados: DadosParaRenderizar): string {
@@ -26,9 +31,11 @@ export function renderizarComLead(texto: string, dados: DadosParaRenderizar): st
     nome: nomeCompleto || undefined,
     vendedor: dados.nomeDoVendedor?.trim() || undefined,
     segmento: dados.segmento || undefined,
+    empresa: dados.empresa?.trim() || undefined,
+    sinal: dados.sinal?.trim() || undefined,
   };
-  return texto.replace(PADRAO, (inteiro, chave: string) => {
+  return texto.replace(PADRAO_DE_VARIAVEL, (inteiro, chave: string, reserva?: string) => {
     if (!(chave in valores)) return inteiro; // variável desconhecida: fica visível
-    return valores[chave] ?? inteiro; // conhecida mas sem dado: também fica visível
+    return valores[chave] ?? reserva?.trim() ?? inteiro; // conhecida, sem dado e sem reserva: também fica visível
   });
 }

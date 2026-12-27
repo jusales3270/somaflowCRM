@@ -407,7 +407,7 @@ export function Atividade({ id, ativa }: { id: string; ativa: boolean }) {
       )}
       <p className="text-xs text-text-muted">
         {t(
-          "Aberturas podem incluir buscas automáticas do provedor. Este módulo não mede cliques, respostas ou devoluções.",
+          "Aberturas podem incluir buscas automáticas do provedor. Respostas e devoluções só são medidas com a caixa da prospecção ligada; cliques não são medidos.",
         )}
       </p>
     </div>

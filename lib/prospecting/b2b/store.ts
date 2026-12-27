@@ -206,10 +206,10 @@ export async function listarBuscas(db: pg.Pool | pg.PoolClient, org: string) {
 
 export async function listarEmpresas(db: pg.Pool | pg.PoolClient, org: string, searchId: string) {
   const { rows } = await db.query(
-    "select id,cnpj,data,selected,score,score_band from prospecting_b2b_companies where organization_id=$1 and search_id=$2 order by capital_social desc nulls last,razao_social limit 5000",
+    "select id,cnpj,data,selected,score,score_band,sinais_buscados_em is not null as sinais_buscados from prospecting_b2b_companies where organization_id=$1 and search_id=$2 order by capital_social desc nulls last,razao_social limit 5000",
     [org, searchId],
   );
-  return rows as Array<{ id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score: number | null; score_band: string | null }>;
+  return rows as Array<{ id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score: number | null; score_band: string | null; sinais_buscados: boolean }>;
 }
 
 function celula(valor: unknown): string {

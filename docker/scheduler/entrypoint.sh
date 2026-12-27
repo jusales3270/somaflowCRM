@@ -222,6 +222,9 @@ CRONS="
 # regra. Não instalado, a rota sai na primeira linha; sem regra ativa do
 # gatilho, não lê reserva nenhuma. Minuto 41, fora das outras varreduras.
 41 * * * *|120|api/v1/cron/hotelaria-data-da-estadia
+# AS RESPOSTAS DA PROSPECCAO: le a caixa de e-mail e para a cadencia de quem
+# respondeu ou nao existe. Sem caixa cadastrada, sai depois de uma leitura.
+*/5 * * * *|240|api/v1/cron/prospeccao-respostas
 "
 
 # CRONTAB_PATH é ponto de injeção do teste (tests/shell/scheduler-entrypoint.test.sh).

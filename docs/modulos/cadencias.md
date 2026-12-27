@@ -8,7 +8,7 @@ O dono do servidor instala **Cadências de e-mail** em `/admin/modulos`, a vitri
 
 Depois, cada administrador de empresa liga o recurso em **Configurações → Configurar cadências** (`/app/settings/cadencias`). O padrão é desligado. O menu **CRM → Cadências de e-mail** só aparece após as duas decisões. A interface de montagem e inscrição é de gerente ou superior; a API de inscrição mantém o corte `agent` da fonte.
 
-Crie um rascunho, escreva os e-mails, ajuste dias, horários e fuso, e revise antes de ativar. O motor usa o transporte de e-mail já configurado pelo dono do servidor. Sem transporte funcional não há entrega: a falha aparece na inscrição. As variáveis disponíveis são primeiro nome, nome, segmento e vendedor. Dado faltante não sai como template para o destinatário: encerra a inscrição com falha visível. Não existe caixa por vendedor; se o dono do negócio tiver e-mail, ele é o endereço de resposta. O prefixo `Re:` reaproveita o assunto, sem prometer threading IMAP.
+Crie um rascunho, escreva os e-mails, ajuste dias, horários e fuso, e revise antes de ativar. O motor usa a caixa da prospecção da empresa, quando há uma (abaixo); sem ela, o transporte de e-mail já configurado pelo dono do servidor. Sem transporte funcional não há entrega: a falha aparece na inscrição. As variáveis disponíveis são primeiro nome, nome, segmento e vendedor e, nos negócios que vieram da lista por CNPJ, empresa e sinal de compra. `{{sinal|texto reserva}}` usa a reserva quando falta o dado. Sem reserva, dado faltante não sai como template para o destinatário: encerra a inscrição com falha visível. Não existe caixa por vendedor; se o dono do negócio tiver e-mail, ele é o endereço de resposta. O prefixo `Re:` reaproveita o assunto, sem prometer threading IMAP.
 
 Em **Inscrições e atividade**, busque um negócio pelo título e inscreva-o. Ele precisa pertencer à empresa, estar visível para quem inscreve (a mesma visibilidade do funil: no modo "Só os seus", só o próprio negócio) e ter contato com e-mail não anonimizado. A retirada segue a mesma regra, e a lista de inscrições e a atividade mostram só os negócios que a pessoa vê. Bloqueio, contato pessoal e recusa de marketing já registrada seguem os vetos canônicos do produto, conferidos na inscrição e antes do envio. O opt-in de abertura começa desmarcado: marque somente quando o destinatário autorizou o rastreio. São guardados flag, instante e responsável pela inscrição. Sem autorização o e-mail não contém pixel e a RPC não registra abertura. Abertura automática do provedor pode contar; não é prova de leitura humana.
 
@@ -32,8 +32,22 @@ A reivindicação lê o estado atual com trava e um identificador por rodada, ap
 
 O envio grava uma reserva durável antes de chamar o transporte. Se o processo perde a confirmação ou não consegue gravar o avanço depois de enviar, a próxima rodada encerra a inscrição com `cadencia_delivery_unconfirmed`, visível na atividade, e não reenvia cegamente. A tela avisa que o provedor pode ter aceitado o e-mail. O operador confere o transporte e o histórico; não existe ação de retomada nem reenvio automático para esse resultado incerto. Isso não promete entrega exatamente uma vez pelo provedor.
 
-WhatsApp, detecção de resposta/bounce, clique, inscrição automática por tag/Treg, caixa por vendedor e classificação de lead quente não estão nesta entrega. O construtor não oferece execução para esses passos e a ativação os recusa se vierem pela API. O módulo não instala código de terceiro nem anexa arquivos ao e-mail.
+WhatsApp, clique, inscrição automática por tag/Treg, caixa por vendedor e classificação de lead quente não estão nesta entrega. O construtor não oferece execução para esses passos e a ativação os recusa se vierem pela API. O módulo não instala código de terceiro nem anexa arquivos ao e-mail.
 
 ## Evidência deste recorte
 
 Unitários, cercas, banco (install/update, provisionadora, RLS, LGPD), build e prova visual com e-mail de teste têm os resultados medidos no PR. Presença na vitrine do código não é publicação de imagem: a publicação final é do pipeline após merge/release.
+
+## Caixa da prospecção
+
+Em **Configurações › Cadências**, o admin cadastra uma caixa de e-mail por empresa: envio (SMTP) e leitura (IMAP), sempre com cifra. Salvar testa a entrada nos dois servidores; a senha fica cifrada e não volta para a tela. Use um endereço só para prospectar: a reputação dele não pode afetar convite nem troca de senha.
+
+Com a caixa ligada:
+
+- As cadências saem por ela, e a resposta volta para ela. Caixa que não abre não cai no e-mail do sistema: o envio tenta de novo.
+- A cada 5 minutos o cron `prospeccao-respostas` lê o que chegou depois da ligação da caixa. Só o que casa com uma cadência deixa rastro no CRM; nada é marcado como lido nem movido.
+- **Resposta** para as sequências do contato e cria a tarefa "respondeu ao e-mail" no negócio, com o trecho. Aviso de férias e outras respostas automáticas são ignorados.
+- **Pedido para sair** ("remover", "descadastrar", "pare de enviar") também bloqueia o contato para qualquer canal.
+- **Devolução definitiva** para as sequências; endereço inexistente fica marcado e não recebe de novo, até o e-mail da ficha mudar. Devolução temporária é ignorada.
+
+Com ou sem caixa, antes do primeiro e-mail o domínio do destinatário é conferido no DNS: se ele não recebe e-mail, a sequência para sem enviar. DNS sem resposta não impede o envio.

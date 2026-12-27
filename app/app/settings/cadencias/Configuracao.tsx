@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useT } from "@/hooks/i18n/useT";
+import { CaixaDaProspeccao } from "./CaixaDaProspeccao";
 export function Configuracao({ enabled: inicial }: { enabled: boolean }) {
   const t = useT();
   const router = useRouter();
@@ -28,8 +29,9 @@ export function Configuracao({ enabled: inicial }: { enabled: boolean }) {
     <Card className="space-y-4 p-6">
       <label className="flex items-center justify-between gap-4"><span>{t("Usar cadências nesta empresa")}</span><Switch checked={enabled} disabled={salvando} onCheckedChange={(novo) => void gravar(novo)} /></label>
       <p className="text-sm text-text-muted">{t("Desligar preserva as cadências e inscrições e impede novos envios. Os links de descadastro continuam funcionando.")}</p>
-      <p className="text-sm text-text-muted">{t("Os e-mails usam o transporte configurado pelo dono do servidor. A inscrição é manual; abertura só é contada com autorização do destinatário.")}</p>
+      <p className="text-sm text-text-muted">{t("Os e-mails saem pela caixa da prospecção; sem ela, pelo transporte configurado pelo dono do servidor. A inscrição é manual; abertura só é contada com autorização do destinatário.")}</p>
       {enabled && <Button asChild><Link href="/app/cadencias">{t("Abrir cadências")}</Link></Button>}
     </Card>
+    {enabled && <CaixaDaProspeccao />}
   </div>;
 }
