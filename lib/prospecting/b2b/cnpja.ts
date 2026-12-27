@@ -18,11 +18,10 @@ import { z } from "zod";
 
 import { allowlistedFetch } from "@/lib/agent-engine/edge/egress";
 import { env } from "@/lib/env";
-import { PORTES, type EmpresaB2b, type FiltrosB2b } from "./schema";
+import { PORTES, POR_PAGINA, type EmpresaB2b, type FiltrosB2b } from "./schema";
 
 export const BASE_PADRAO_CNPJA = "https://api.cnpja.com";
 const TIMEOUT_MS = 25_000;
-export const POR_PAGINA = 100;
 
 export class ErroDaCnpja extends Error {
   constructor(
@@ -56,11 +55,6 @@ export function montarConsulta(f: FiltrosB2b, limite = POR_PAGINA): URLSearchPar
   if (f.exige_telefone) q.set("phones.ex", "true");
   if (f.exige_email) q.set("emails.ex", "true");
   return q;
-}
-
-/** Créditos que a busca pode consumir, no máximo — o que a tela mostra antes. */
-export function creditosEstimados(maxResultados: number): number {
-  return Math.ceil(maxResultados / 10);
 }
 
 const atividade = z.object({ id: z.coerce.number(), text: z.string().optional() }).passthrough();

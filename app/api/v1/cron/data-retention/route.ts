@@ -180,6 +180,10 @@ export interface ResultadoDaRetencao {
   lotes_decisores_b2b: number;
   prospeccao_b2b_tem_resto: boolean;
   decisores_b2b_tem_resto: boolean;
+  /** O decisor que virou contato do CRM, venceu e nunca respondeu: ficha anonimizada (migration 9004). */
+  decisores_no_crm_anonimizados: number;
+  lotes_decisores_no_crm: number;
+  decisores_no_crm_tem_resto: boolean;
   /** A observação do Jev vencida — rótulos, sem texto de cliente (migration 0421). */
   observacoes_do_jev_apagadas: number;
   lotes_observacoes_do_jev: number;
@@ -327,6 +331,7 @@ export interface PodaDb {
       | "fn_expurgar_prospeccao_vencida"
       | "fn_expurgar_prospeccao_b2b_vencida"
       | "fn_expurgar_contatos_b2b_vencidos"
+      | "fn_expurgar_decisores_no_crm"
       | "fn_expurgar_observacoes_do_jev"
       | "fn_expurgar_candidatos_do_golden"
       | "fn_expurgar_telemetria_de_ia_vencida"
@@ -411,6 +416,7 @@ async function drenar(
     | "fn_expurgar_prospeccao_vencida"
     | "fn_expurgar_prospeccao_b2b_vencida"
     | "fn_expurgar_contatos_b2b_vencidos"
+    | "fn_expurgar_decisores_no_crm"
     | "fn_expurgar_observacoes_do_jev"
     | "fn_expurgar_candidatos_do_golden"
     | "fn_expurgar_telemetria_de_ia_vencida"
@@ -784,6 +790,9 @@ export async function podarHistorico(
   // empresa: vale a validade gravada na linha (180 dias), não o prazo da busca —
   // o argumento de dias é ignorado pela função.
   const decisoresB2bDrenados = await executarDreno(falhas, "fn_expurgar_contatos_b2b_vencidos", () => drenar(db, "fn_expurgar_contatos_b2b_vencidos", prospeccao.dias), zerado);
+  // O MESMO decisor depois de levado para o funil (9004): a validade viaja na ficha dele. Lote de 200,
+  // que é o teto da função: cada ficha passa pela cascata inteira da LGPD.
+  const decisoresNoCrm = await executarDreno(falhas, "fn_expurgar_decisores_no_crm", () => drenar(db, "fn_expurgar_decisores_no_crm", prospeccao.dias, 200), zerado);
   // Nona poda: as observações do Jev (0421). Padrão 90 / piso 30, a janela da
   // concordância que o cartão mostra — o piso mora no CORPO da função.
   const observacoesDrenadas = await executarDreno(falhas, "fn_expurgar_observacoes_do_jev", () => drenar(db, "fn_expurgar_observacoes_do_jev", observacoesDoJev.dias), zerado);
@@ -910,6 +919,7 @@ export async function podarHistorico(
     prospeccao_apagada: prospeccaoDrenada.apagadas,
     prospeccao_b2b_apagada: prospeccaoB2bDrenada.apagadas,
     decisores_b2b_apagados: decisoresB2bDrenados.apagadas,
+    decisores_no_crm_anonimizados: decisoresNoCrm.apagadas,
     observacoes_do_jev_apagadas: observacoesDrenadas.apagadas,
     candidatos_do_golden_apagados: candidatosDrenados.apagadas,
     lotes_fila: jobs.lotes,
@@ -922,6 +932,7 @@ export async function podarHistorico(
     lotes_prospeccao: prospeccaoDrenada.lotes,
     lotes_prospeccao_b2b: prospeccaoB2bDrenada.lotes,
     lotes_decisores_b2b: decisoresB2bDrenados.lotes,
+    lotes_decisores_no_crm: decisoresNoCrm.lotes,
     lotes_observacoes_do_jev: observacoesDrenadas.lotes,
     lotes_candidatos_do_golden: candidatosDrenados.lotes,
     fila_tem_resto: jobs.temResto,
@@ -934,6 +945,7 @@ export async function podarHistorico(
     prospeccao_tem_resto: prospeccaoDrenada.temResto,
     prospeccao_b2b_tem_resto: prospeccaoB2bDrenada.temResto,
     decisores_b2b_tem_resto: decisoresB2bDrenados.temResto,
+    decisores_no_crm_tem_resto: decisoresNoCrm.temResto,
     observacoes_do_jev_tem_resto: observacoesDrenadas.temResto,
     rascunhos_apagados: rascunhosDrenados.apagadas,
     lotes_rascunhos: rascunhosDrenados.lotes,
@@ -1061,6 +1073,7 @@ export function houveEfeito(resultado: ResultadoDaRetencao): boolean {
     // A busca B2B por CNPJ vencida (9002), pela mesma razão: apagou, audita.
     resultado.prospeccao_b2b_apagada > 0 ||
     resultado.decisores_b2b_apagados > 0 ||
+    resultado.decisores_no_crm_anonimizados > 0 ||
     // A nona, pela mesma razão: poda que apagou sem deixar trilha é
     // encolhimento silencioso.
     resultado.observacoes_do_jev_apagadas > 0 ||

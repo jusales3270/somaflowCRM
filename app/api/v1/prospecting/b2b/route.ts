@@ -7,10 +7,11 @@
  * POST → `configure_credential`, `test_credential`, `set_price`, `suggest_cnae`,
  *        `search`, `load_more`, `select`, `qualify` (nota do Jev),
  *        `enrich_start` / `enrich_step` / `enrich_cancel` (decisores pelo Treg),
+ *        `to_funnel` (as marcadas viram negócio num funil do CRM),
  *        `contact_remove` (remove o decisor e não o busca de novo).
  *
  * Só admin, por sessão ou bearer (`resolveAuthDual`). A lista B2B não envia nada a
- * ninguém: sai por exportação (`./exportar`). Toda mutação audita
+ * ninguém: sai por exportação (`./exportar`) ou vira negócio no CRM. Toda mutação audita
  * `prospecting_b2b.changed`.
  */
 import { randomUUID } from "node:crypto";
@@ -43,6 +44,7 @@ import {
   processarRodada,
   removerContato,
 } from "@/lib/prospecting/b2b/decisores";
+import { conferirParaOFunil } from "@/lib/prospecting/b2b/para-o-funil";
 import { ErroDaQualificacao, jevConfigurado, qualificarBusca } from "@/lib/prospecting/b2b/qualificar";
 import { b2bInputSchema } from "@/lib/prospecting/b2b/schema";
 import {
@@ -56,6 +58,8 @@ import {
 import { sugerirCnaes } from "@/lib/prospecting/b2b/sugerir-cnae";
 import { ErroDoTreg } from "@/lib/prospecting/b2b/treg";
 import { createAdminClient } from "@/lib/supabase/admin";
+
+import { levarParaOFunil } from "./_levar-para-o-funil";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -245,6 +249,28 @@ export async function POST(req: NextRequest) {
       await removerContato(pool, org, body.contact_id);
       resultado = { removido: true };
       metadata = { operation: body.action, contact_id: body.contact_id, suprimido: true };
+    } else if (body.action === "to_funnel") {
+      if (body.conferir) {
+        const { entram, fora } = await conferirParaOFunil(pool, org, body.id);
+        resultado = {
+          entram: entram.length,
+          sem_decisor: entram.filter((n) => !n.contato.decisor).length,
+          sem_telefone: entram.filter((n) => !n.contato.telefone).length,
+          fora,
+        };
+        audita = false;
+      } else {
+        if (!body.pipeline_id) throw new ErroDaBuscaB2b("Escolha o funil de destino.");
+        const r = await levarParaOFunil(
+          pool,
+          admin,
+          { organization_id: org, actor: auth.actor, requestId, idioma: auth.idioma },
+          body.id,
+          body.pipeline_id,
+        );
+        resultado = r;
+        metadata = { operation: body.action, search_id: body.id, pipeline_id: body.pipeline_id, criados: r.criados, falhas: r.falhas.length, restam: r.restam };
+      }
     } else {
       const alteradas = await selecionar(pool, org, body.id, body.selected, body.company_ids);
       resultado = { alteradas };

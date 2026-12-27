@@ -461,7 +461,7 @@ async function telefonesQueSaoContato(
  * operador vê o número na planilha, o número não entra e a tela diz "já estava na base" — a
  * supressão some justamente de quem precisa vê-la.
  */
-async function telefonesSuprimidos(
+export async function telefonesSuprimidos(
   db: Consulta,
   org: string,
   phones: string[],

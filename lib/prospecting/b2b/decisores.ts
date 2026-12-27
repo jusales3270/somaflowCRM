@@ -651,6 +651,12 @@ export async function removerContato(db: pg.Pool, org: string, contactId: string
        select $1, unnest($2::text[]) on conflict do nothing`,
       [org, hashesDaPessoa(contato, contato.cnpj)],
     );
+    // Quem já foi levado para o CRM também para de receber: ligação, mensagem e campanha leem esta marca.
+    await cliente.query(
+      `update contacts set is_blocked=true, blocked_at=now(), blocked_reason='Removido da prospecção B2B'
+        where organization_id=$1 and source='prospeccao_b2b' and source_metadata->>'b2b_contato_id'=$2 and not is_blocked`,
+      [org, contactId],
+    );
     await cliente.query("delete from prospecting_b2b_contacts where organization_id=$1 and id=$2", [org, contactId]);
     await cliente.query("commit");
   } catch (e) {

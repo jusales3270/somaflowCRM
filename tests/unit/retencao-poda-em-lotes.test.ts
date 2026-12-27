@@ -406,9 +406,9 @@ describe("podarHistorico — o laço de lotes", () => {
     };
     const r = await podarHistorico(db, {});
 
-    // 23 drenos: 21 pelo rpc (os 19 do upstream + a busca B2B por CNPJ, 9002, e os
-    // decisores dela, 9003) + a mídia + a décima poda (o DELETE do admin).
-    expect(r.falhas).toHaveLength(23);
+    // 24 drenos: 22 pelo rpc (os 19 do upstream + a busca B2B por CNPJ, 9002, os
+    // decisores dela, 9003, e os que foram para o CRM, 9004) + a mídia + a décima poda (o DELETE do admin).
+    expect(r.falhas).toHaveLength(24);
     expect(r.falhas.some((f) => f.includes("conversation_drafts"))).toBe(true);
     expect(r.falhas.some((f) => f.includes("fn_enfileirar_midia_vencida"))).toBe(true);
     expect(r.jobs_apagados).toBe(0);
@@ -462,8 +462,8 @@ describe("podarHistorico — o laço de lotes", () => {
     };
     const r = await podarHistorico(db, {});
 
-    // Só os 21 drenos do rpc falham nesta rodada (mídia e rascunhos vão bem).
-    expect(r.falhas).toHaveLength(21);
+    // Só os 22 drenos do rpc falham nesta rodada (mídia e rascunhos vão bem).
+    expect(r.falhas).toHaveLength(22);
     for (const f of r.falhas) expect(f.length).toBeLessThanOrEqual(300);
   });
 });
@@ -624,6 +624,9 @@ describe("houveEfeito — as duas direções", () => {
     lotes_decisores_b2b: 0,
     prospeccao_b2b_tem_resto: false,
     decisores_b2b_tem_resto: false,
+    decisores_no_crm_anonimizados: 0,
+    lotes_decisores_no_crm: 0,
+    decisores_no_crm_tem_resto: false,
     retencao_prospeccao_dias: RETENCAO_PROSPECCAO_DIAS_PADRAO,
     // Nona poda (migration 0421): as observações do Jev.
     observacoes_do_jev_apagadas: 0,
@@ -711,6 +714,7 @@ describe("houveEfeito — as duas direções", () => {
     expect(houveEfeito({ ...base, prospeccao_apagada: 1 })).toBe(true);
     expect(houveEfeito({ ...base, prospeccao_b2b_apagada: 1 })).toBe(true);
     expect(houveEfeito({ ...base, decisores_b2b_apagados: 1 })).toBe(true);
+    expect(houveEfeito({ ...base, decisores_no_crm_anonimizados: 1 })).toBe(true);
   });
 
   it("...e apagou observação do Jev vencida → TAMBÉM audita (0421)", () => {

@@ -6,8 +6,8 @@
  * Fontes (CNPJá, Treg, Jev), depois (1) o perfil das empresas (descrição → CNAEs
  * sugeridos; estados e cidades; faturamento pelo porte da Receita) e (2) a lista:
  * nota de aderência pelo Jev, decisores pelo Treg (`./Decisores.tsx`), seleção e
- * exportação em CSV. Não envia mensagem a ninguém: a lista sai por exportação, e
- * quem aborda decide como.
+ * exportação em CSV ou negócio no CRM (`./LevarParaOFunil.tsx`). Não envia mensagem a
+ * ninguém: quem aborda decide como.
  *
  * O motor do Google Maps continua em `../_client.tsx`, intacto; o seletor de nível
  * mora em `../page.tsx`.
@@ -25,8 +25,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import { randomId } from "@/lib/random-id";
-import type { EmpresaB2b } from "@/lib/prospecting/b2b/schema";
+import { creditosEstimados, type EmpresaB2b } from "@/lib/prospecting/b2b/schema";
 import { Decisores, type Rodada } from "./Decisores";
+import { LevarParaOFunil } from "./LevarParaOFunil";
 
 const UFS = [
   "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
@@ -252,7 +253,7 @@ export function ProspeccaoB2b() {
 
   const podeBuscar =
     !!cnpja?.configurada && nome.trim() && cnaes.length > 0 && (ufs.length > 0 || cidades.length > 0) && portes.length > 0;
-  const creditos = Math.ceil(maximo / 10);
+  const creditos = creditosEstimados(maximo);
 
   async function buscar() {
     setBuscando(true);
@@ -805,6 +806,8 @@ export function ProspeccaoB2b() {
               cotacao={estado.data?.cotacao_dolar ?? null}
               aoMudar={recarregar}
             />
+            {/* A chave muda com a seleção: conferência feita com outras marcadas não vale mais. */}
+            <LevarParaOFunil key={`${busca.id}:${selecionadas}`} buscaId={busca.id} marcadas={selecionadas} />
             <div className="overflow-x-auto">
               <table className="w-full min-w-[56rem] text-left text-sm" data-testid="b2b-tabela">
                 <thead className="text-xs text-muted-foreground">
