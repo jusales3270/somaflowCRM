@@ -21,7 +21,7 @@ type Funil = { id: string; name: string; settings: { cold_call?: { ativo?: boole
 type Conferencia = {
   entram: number;
   sem_decisor: number;
-  sem_telefone: number;
+  so_email: number;
   fora: Array<{ empresa: string; cnpj: string; motivo: MotivoForaDoFunil }>;
 };
 type Lote = { criados: number; falhas: Array<{ empresa: string }>; restam: number };
@@ -104,7 +104,7 @@ export function LevarParaOFunil({ buscaId, marcadas }: { buscaId: string; marcad
           <p className="text-sm" role="status" data-testid="b2b-funil-conferencia">
             <strong>{conferencia.entram}</strong> {t("entram")} · {conferencia.fora.length} {t("ficam de fora")}
             {conferencia.sem_decisor ? ` · ${conferencia.sem_decisor} ${t("sem decisor")}` : ""}
-            {conferencia.sem_telefone ? ` · ${conferencia.sem_telefone} ${t("sem telefone")}` : ""}
+            {conferencia.so_email ? ` · ${conferencia.so_email} ${t("sem telefone")}` : ""}
           </p>
           {porMotivo.size ? (
             <ul className="flex flex-col gap-1 text-xs text-muted-foreground" data-testid="b2b-funil-fora">

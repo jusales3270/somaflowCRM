@@ -59716,6 +59716,7 @@ declare
   -- Cada ficha passa pela cascata inteira: o lote é menor que o das outras podas.
   v_limite int := least(greatest(coalesce(p_limite, 200), 1), 200);
   v_apagados int := 0;
+  v_marcas_antes bytea[];
   r record;
 begin
   -- `p_retencao_dias` é ignorado de propósito: vale a data gravada na ficha.
@@ -59750,9 +59751,14 @@ begin
      order by c.id
      limit v_limite
   loop
+    -- A trava é a da própria marca: com ela, nenhum pedido de titular grava outra
+    -- entre a foto e a limpeza, e o que sair é só o que esta passada criou.
+    perform pg_advisory_xact_lock(public.fn_lgpd_chave_da_marca(r.organization_id));
+    v_marcas_antes := array(
+      select m.sal from public.lgpd_marcas_de_apagamento m where m.organization_id = r.organization_id);
     perform public.fn_lgpd_cascade_redact_contact(r.organization_id, r.id, null);
     delete from public.lgpd_marcas_de_apagamento m
-     where m.organization_id = r.organization_id and m.created_at = now();
+     where m.organization_id = r.organization_id and not (m.sal = any(v_marcas_antes));
     v_apagados := v_apagados + 1;
   end loop;
   return v_apagados;

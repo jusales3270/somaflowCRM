@@ -255,7 +255,7 @@ export async function POST(req: NextRequest) {
         resultado = {
           entram: entram.length,
           sem_decisor: entram.filter((n) => !n.contato.decisor).length,
-          sem_telefone: entram.filter((n) => !n.contato.telefone).length,
+          so_email: entram.filter((n) => !n.contato.telefone).length,
           fora,
         };
         audita = false;

@@ -240,7 +240,11 @@ describe("o decisor levado para o CRM continua com prazo (9004)", () => {
   });
 
   it("prazo vencido não é pedido do titular: o telefone não fica marcado como apagado a pedido", () => {
+    // O pedido de verdade, de outra pessoa, tem de sobreviver à passada.
+    sql(`select public.fn_lgpd_cascade_redact_contact('${ORG_A}', '${id(3)}', null);`);
     sql(`select public.fn_expurgar_decisores_no_crm(1, 200);`);
-    expect(lastLine(sql(`select public.fn_titular_apagado_a_pedido('${ORG_A}', '+5519991110001', null);`))).toMatch(/^f/);
+    const apagado = (tel: string) => lastLine(sql(`select public.fn_titular_apagado_a_pedido('${ORG_A}', '${tel}', null);`));
+    expect(apagado("+5519991110001")).toMatch(/^f/);
+    expect(apagado("+5519991110003")).toMatch(/^t/);
   });
 });
