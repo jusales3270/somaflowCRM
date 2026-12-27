@@ -6,8 +6,8 @@
  * Fontes (CNPJá, Treg, Jev), depois (1) o perfil das empresas (descrição → CNAEs
  * sugeridos; estados e cidades; faturamento pelo porte da Receita) e (2) a lista:
  * nota de aderência pelo Jev, decisores pelo Treg (`./Decisores.tsx`), seleção e
- * exportação em CSV. Não envia mensagem a ninguém: a lista sai por exportação, e
- * quem aborda decide como.
+ * exportação em CSV ou negócio no CRM (`./LevarParaOFunil.tsx`). Não envia mensagem a
+ * ninguém: quem aborda decide como.
  *
  * O motor do Google Maps continua em `../_client.tsx`, intacto; o seletor de nível
  * mora em `../page.tsx`.
@@ -25,8 +25,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import { randomId } from "@/lib/random-id";
-import type { EmpresaB2b } from "@/lib/prospecting/b2b/schema";
+import type { Placar } from "@/lib/prospecting/b2b/placar";
+import { creditosEstimados, type EmpresaB2b } from "@/lib/prospecting/b2b/schema";
 import { Decisores, type Rodada } from "./Decisores";
+import { LevarParaOFunil } from "./LevarParaOFunil";
+import { PlacarDaProspeccao } from "./PlacarDaProspeccao";
+import { BuscarSinais, FonteDosSinais, SinaisDaEmpresa, type SinalDaLista } from "./Sinais";
 
 const UFS = [
   "AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "MS", "MT", "PA",
@@ -34,7 +38,7 @@ const UFS = [
 ];
 
 type Credencial = {
-  provider: "cnpja" | "treg";
+  provider: "cnpja" | "treg" | "serper";
   configurada: boolean;
   last4: string | null;
   verificada_em: string | null;
@@ -52,7 +56,7 @@ type Busca = {
   created_at: string;
 };
 type Faixa = "alta" | "media" | "baixa";
-type Empresa = { id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score_band: Faixa | null };
+type Empresa = { id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score_band: Faixa | null; sinais_buscados: boolean };
 type Contato = {
   id: string;
   company_id: string;
@@ -69,6 +73,8 @@ type Estado = {
   empresas: Empresa[];
   rodadas: Rodada[];
   contatos: Contato[];
+  sinais: SinalDaLista[];
+  placar: Placar | null;
   jev_configurado: boolean;
   cotacao_dolar: number | null;
 };
@@ -101,6 +107,7 @@ export function ProspeccaoB2b() {
   // ── fontes ───────────────────────────────────────────────────────────────
   const cnpja = estado.data?.credenciais.find((c) => c.provider === "cnpja");
   const treg = estado.data?.credenciais.find((c) => c.provider === "treg");
+  const serper = estado.data?.credenciais.find((c) => c.provider === "serper");
   const [chave, setChave] = useState("");
   const [tokenTreg, setTokenTreg] = useState("");
   const [estadoTreg, setEstadoTreg] = useState<string | null>(null);
@@ -252,7 +259,7 @@ export function ProspeccaoB2b() {
 
   const podeBuscar =
     !!cnpja?.configurada && nome.trim() && cnaes.length > 0 && (ufs.length > 0 || cidades.length > 0) && portes.length > 0;
-  const creditos = Math.ceil(maximo / 10);
+  const creditos = creditosEstimados(maximo);
 
   async function buscar() {
     setBuscando(true);
@@ -375,6 +382,7 @@ export function ProspeccaoB2b() {
 
   return (
     <div className="flex flex-col gap-6" data-testid="prospeccao-b2b">
+      {estado.data?.placar ? <PlacarDaProspeccao placar={estado.data.placar} /> : null}
       <Card className="p-4" data-testid="b2b-fontes">
         <h2 className="text-base font-semibold tracking-tight">{t("Fontes")}</h2>
 
@@ -474,6 +482,8 @@ export function ProspeccaoB2b() {
             {estadoTreg}
           </p>
         ) : null}
+
+        <FonteDosSinais last4={serper?.last4 ?? null} aoMudar={recarregar} />
 
         <h3 className="mt-5 text-sm font-semibold">{t("Jev — a nota de aderência")}</h3>
         <p className="mt-0.5 text-sm text-muted-foreground" data-testid="b2b-jev-estado">
@@ -772,6 +782,9 @@ export function ProspeccaoB2b() {
                   {qualificando ? t("Dando nota...") : semNota ? `${t("Dar nota com o Jev")} (${semNota})` : t("Todas com nota")}
                 </Button>
               ) : null}
+              {serper?.configurada ? (
+                <BuscarSinais buscaId={busca.id} faltam={todas.filter((e) => e.selected && !e.sinais_buscados).length} aoMudar={recarregar} />
+              ) : null}
               <select
                 aria-label={t("Filtrar por nota")}
                 className="h-9 rounded-md border bg-background px-2 text-sm"
@@ -805,6 +818,8 @@ export function ProspeccaoB2b() {
               cotacao={estado.data?.cotacao_dolar ?? null}
               aoMudar={recarregar}
             />
+            {/* A chave muda com a seleção: conferência feita com outras marcadas não vale mais. */}
+            <LevarParaOFunil key={`${busca.id}:${selecionadas}`} buscaId={busca.id} marcadas={selecionadas} />
             <div className="overflow-x-auto">
               <table className="w-full min-w-[56rem] text-left text-sm" data-testid="b2b-tabela">
                 <thead className="text-xs text-muted-foreground">
@@ -838,6 +853,7 @@ export function ProspeccaoB2b() {
                           {e.nome_fantasia ? `${e.razao_social} · ` : ""}
                           {formatarCnpj(e.cnpj)}
                         </span>
+                        <SinaisDaEmpresa sinais={(estado.data?.sinais ?? []).filter((s) => s.company_id === id)} aoMudar={recarregar} />
                       </td>
                       <td className="max-w-[11rem] py-2 pr-3 text-xs">{e.cnae_principal_descricao ?? e.cnae_principal ?? "—"}</td>
                       <td className="py-2 pr-3 text-xs">{e.porte ?? "—"}</td>

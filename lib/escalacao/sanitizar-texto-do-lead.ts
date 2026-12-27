@@ -61,8 +61,12 @@ const URL_COM_WWW = /\bwww\.\S+/gi;
  * Domínio nu (`banco.example.com/paga`). O último rótulo tem de ser
  * ALFABÉTICO com 2+ letras: sem isso, `1.500` e `529.982` casariam e a regra
  * comeria dinheiro e quantidade — over-removal que muda o significado do texto.
+ *
+ * O domínio é o grupo 1. A segunda alternativa lê inteira a sequência que não é
+ * domínio, e cada caractere é lido uma vez: o custo cresce junto com o texto.
  */
-const DOMINIO_NU = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/\S*)?/gi;
+const DOMINIO_NU =
+  /\b([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:\/\S*)?)|\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*/gi;
 /**
  * Corrida de dígitos com pontuação de telefone/CPF. O filtro final é a CONTAGEM
  * de dígitos (≥ 8), feita no `replace` — um regex que tentasse contar sozinho
@@ -85,6 +89,24 @@ function contaDigitos(trecho: string): number {
 }
 
 /**
+ * SÓ a retirada de URL — sem truncar e sem mexer no resto.
+ *
+ * Extraída porque a mesma régua de link vale em dois escopos: por CAMPO
+ * (abaixo, em `sanitizarTextoDoLead`) e no TEXTO INTEIRO já montado
+ * (`lib/automation/sanitizar-resumo-para-a-equipe.ts`, a última porta antes da
+ * mensagem). Um regex de URL escrito duas vezes vira duas réguas no dia em que
+ * alguém consertar só uma — e é justamente o link que não pode escapar.
+ *
+ * As três classes: `http(s)://…`, `www.…` e domínio nu (`banco.example/paga`).
+ */
+export function semUrls(texto: string): string {
+  return texto
+    .replace(URL_COM_ESQUEMA, " ")
+    .replace(URL_COM_WWW, " ")
+    .replace(DOMINIO_NU, (trecho, dominio?: string) => (dominio ? " " : trecho));
+}
+
+/**
  * Limpa e trunca. `null` quando nada sobrevive — nunca string vazia.
  *
  * A diferença importa na saída: uma linha `Assunto: ` AFIRMA que há um assunto e
@@ -100,10 +122,7 @@ export function sanitizarTextoDoLead(
 ): string | null {
   if (typeof bruto !== "string") return null;
 
-  const limpo = bruto
-    .replace(URL_COM_ESQUEMA, " ")
-    .replace(URL_COM_WWW, " ")
-    .replace(DOMINIO_NU, " ")
+  const limpo = semUrls(bruto)
     .replace(CORRIDA_DE_DIGITOS, (trecho) => (contaDigitos(trecho) >= 8 ? " " : trecho))
     .replace(MARCADORES, "")
     .replace(CONTROLES, " ")

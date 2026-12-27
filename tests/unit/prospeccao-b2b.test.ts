@@ -9,8 +9,8 @@ import {
   preListaParaIa,
   UFS,
 } from "@/lib/prospecting/b2b/catalogos";
-import { creditosEstimados, montarConsulta, normalizarEstabelecimento } from "@/lib/prospecting/b2b/cnpja";
-import { filtrosB2bSchema, type FiltrosB2b } from "@/lib/prospecting/b2b/schema";
+import { montarConsulta, normalizarEstabelecimento } from "@/lib/prospecting/b2b/cnpja";
+import { creditosEstimados, tamanhoDaPagina, filtrosB2bSchema, type FiltrosB2b } from "@/lib/prospecting/b2b/schema";
 import { conferirFiltros, ErroDaBuscaB2b } from "@/lib/prospecting/b2b/store";
 import { codigosDaResposta } from "@/lib/prospecting/b2b/sugerir-cnae";
 
@@ -110,6 +110,17 @@ describe("filtros → consulta da CNPJá", () => {
   it("custo estimado: 1 crédito a cada 10 empresas", () => {
     expect(creditosEstimados(100)).toBe(10);
     expect(creditosEstimados(95)).toBe(10);
+  });
+
+  it("acima de 100, as páginas dividem o pedido: 150 empresas custam 150, não 200", () => {
+    expect(tamanhoDaPagina(150)).toBe(75);
+    expect(creditosEstimados(150)).toBe(16);
+    expect(tamanhoDaPagina(1000)).toBe(100);
+    expect(creditosEstimados(1000)).toBe(100);
+    for (let n = 10; n <= 1000; n += 10) {
+      const sobra = Math.ceil(n / tamanhoDaPagina(n)) * tamanhoDaPagina(n) - n;
+      expect(sobra, `${n} empresas`).toBeLessThan(10);
+    }
   });
 
   it("o schema exige ao menos um estado ou uma cidade", () => {

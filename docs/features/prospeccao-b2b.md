@@ -28,8 +28,9 @@ Em **CRM › Prospecção**, o seletor no topo tem dois níveis:
    um indício fraco (empresa que nunca se declarou ME/EPP também é "Demais"). Marque **só fora do
    Simples Nacional**: o teto do Simples é R$ 4,8 mi/ano, então quem fatura acima é obrigado a sair.
    Capital social mínimo aperta mais.
-5. **Buscar:** a tela mostra o custo máximo antes (1 crédito a cada 10 empresas). A busca para no
-   teto pedido e guarda a página seguinte: **Carregar mais** continua dela. O saldo no topo se
+5. **Buscar:** a tela mostra o custo máximo antes (1 crédito a cada 10 empresas). A CNPJá entrega até 100 por página; acima
+   disso a tela divide o pedido em páginas iguais, e o que veio pago é sempre guardado (podem vir
+   algumas a mais). A busca para no teto pedido e guarda a página seguinte: **Carregar mais** continua dela. O saldo no topo se
    atualiza depois de cada busca.
 6. **Nota do Jev:** **Dar nota com o Jev** classifica cada empresa em **alta, média ou baixa**
    aderência ao perfil (a descrição + os filtros), 10 empresas por chamada. Vai para o Jev só dado
@@ -61,6 +62,14 @@ Em **CRM › Prospecção**, o seletor no topo tem dois níveis:
    pela PTAX do dia). Fica **fora do teto de IA** de propósito — gasto de prospecção não para as
    respostas da IA no WhatsApp. A nota do Jev é IA e aparece no resto da tela.
 
+10. **Levar para o funil:** **Conferir as marcadas** mostra quantas entram e quem fica de fora, com o
+   motivo, sem gravar nada. Escolha o funil (o de Cold Call já vem escolhido, se existir) e leve. Cada
+   empresa vira **um negócio**, com o decisor como contato: o que tem celular vem antes; sem celular,
+   vale o telefone geral da empresa. Sem decisor, o contato é a própria empresa e o negócio sai com a
+   etiqueta "sem decisor". Fica de fora quem pediu para não ser contatado (por qualquer número ou
+   e-mail da empresa), quem já é contato, quem já está no funil, telefone repetido e empresa sem
+   telefone nem e-mail. Repetir não duplica: a chave é o CNPJ.
+
 O B2B **não envia mensagem a ninguém**: quem aborda decide como (ligação, e-mail, LinkedIn).
 
 ## Dados e LGPD (registro de legítimo interesse)
@@ -73,8 +82,13 @@ O B2B **não envia mensagem a ninguém**: quem aborda decide como (ligação, e-
 - **Base legal do decisor:** legítimo interesse B2B, gravada na linha.
 - **Retenção:** a busca e as empresas seguem o prazo da prospecção (`PROSPECCAO_RETENTION_DAYS`, 365
   dias, piso de 90). O **decisor vale 180 dias** e é apagado pelo cron `data-retention`.
+- **No CRM:** o decisor levado para o funil mantém a validade de 180 dias. Vencida, e sem nenhuma
+  resposta dele (mensagem recebida, ligação atendida, compromisso, negócio ganho), a ficha é
+  anonimizada pelo mesmo cron (`fn_expurgar_decisores_no_crm`, 9004). O negócio só guarda dado da
+  empresa e o cargo; nome, e-mail e celular ficam no contato.
 - **Oposição:** "remover e não buscar de novo" apaga o decisor e guarda só o **hash** (sha256) do
-  e-mail, do LinkedIn e de nome+CNPJ; nenhuma busca seguinte o grava de novo.
+  e-mail, do LinkedIn e de nome+CNPJ; nenhuma busca seguinte o grava de novo. Se ele já
+  está no CRM, o contato é bloqueado.
 - **Rastro:** salvar chave, buscar, carregar mais, selecionar, dar nota, iniciar/terminar decisores e
   remover decisor auditam `prospecting_b2b.changed`; **exportar** audita `prospecting_b2b.exported`
   com a contagem de empresas e de decisores.
@@ -102,4 +116,17 @@ O B2B **não envia mensagem a ninguém**: quem aborda decide como (ligação, e-
 
 ## Próximos passos
 
-- Levar as empresas escolhidas e seus decisores para o CRM (módulo de empresas).
+- Ligar o contato levado para o funil à ficha do módulo "Empresas e pessoas".
+- Levar também o segundo e o terceiro decisor da mesma empresa (hoje vai um por negócio).
+
+## Sinais de compra
+
+**Buscar sinais de compra** procura na web, dos últimos 6 meses, se cada empresa marcada está contratando, ampliando, investindo ou se certificando. Custa 1 crédito da Serper por empresa e não busca a mesma duas vezes na lista.
+
+Sem IA: o resultado só entra se citar a empresa pelo nome próprio (com uma palavra só, a cidade tem de aparecer junto) e o título casar com uma das categorias. Notícia de demissão, falência ou recuperação judicial descarta o resultado. Cada sinal mostra a fonte e tem × para descartar: **confira antes de levar ao funil**, porque ele vai para o e-mail.
+
+No funil, o sinal vira a variável `{{sinal}}` da cadência, com uma frase fixa por tipo e validade de 90 dias.
+
+## Placar
+
+No topo da tela, das empresas levadas ao funil nos últimos 90 dias: e-mail entregue, responderam, reuniões marcadas (sem as canceladas) e realizadas, e o custo por reunião realizada. Conta por empresa. Resposta e devolução dependem da caixa da prospecção; reunião realizada, de marcar o compromisso como concluído. O custo soma CNPJá, Treg e Serper, sem telefonia, IA nem tempo da equipe.

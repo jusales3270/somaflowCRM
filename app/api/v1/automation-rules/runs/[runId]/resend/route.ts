@@ -1,3 +1,4 @@
+import { resultadosParaRecibo } from "@/lib/automation/resultado-para-recibo";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 /**
  * POST /api/v1/automation-rules/runs/[runId]/resend — reexecuta SÓ as ações
@@ -30,6 +31,7 @@ import {
 import type { ActionCtx, ActionResultDetail } from "@/lib/automation/types";
 import type { EventRow } from "@/lib/event-log/dispatcher";
 import { traduzir } from "@/lib/i18n/dicionario";
+import { conteudoDoEventoEsvaziado } from "@/lib/retencao/politica";
 
 export const dynamic = "force-dynamic";
 
@@ -86,6 +88,9 @@ export async function POST(_req: NextRequest, ctx: RouteCtx): Promise<Response> 
   if (eventErr) return fail("internal_error", eventErr.message, 500, { requestId });
   if (!eventRow) {
     return fail("event_gone", t("O evento original deste run foi removido."), 409, { requestId });
+  }
+  if (conteudoDoEventoEsvaziado(eventRow)) {
+    return fail("event_content_expired", t("O conteúdo do evento original deste run já saiu pela retenção de 14 dias. Refazer agora mandaria o evento incompleto."), 409, { requestId });
   }
 
   const typedEvent = eventRow as unknown as EventRow;
@@ -170,7 +175,10 @@ export async function POST(_req: NextRequest, ctx: RouteCtx): Promise<Response> 
       rule_id: rule.id,
       event_id: typedEvent.id,
       status,
-      actions_result: results,
+      actions_result: resultadosParaRecibo(results),
+      // #5278: mesma razão do disparo manual — a lista ordena por
+      // `last_seen_at`, e a linha nova sem batimento afundaria na lista.
+      last_seen_at: new Date().toISOString(),
     })
     .select("*")
     .single();

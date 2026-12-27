@@ -60,7 +60,8 @@ let mensagem: Record<string, unknown> | null = null;
 const cadeiaMensagem = {
   select: () => cadeiaMensagem,
   eq: () => cadeiaMensagem,
-  maybeSingle: async () => ({ data: mensagem, error: null }),
+  // A mesma linha serve à mensagem e à conversa dela.
+  maybeSingle: async () => ({ data: mensagem && { conversation_id: "conversa-1", ...mensagem }, error: null }),
 };
 
 /** O apêndice do baseline, da marca da 0557 até a função SEGUINTE a ela. */
@@ -263,7 +264,10 @@ describe("a rota messages/[id]/media não re-busca do provedor o que expirou", (
    */
   async function chamada(): Promise<Response> {
     const { GET } = await import("@/app/api/v1/messages/[id]/media/route");
-    return GET({} as never, { params: Promise.resolve({ id: "mensagem-1" }) });
+    // Request de verdade: a rota lê `?formato=` da URL (F2).
+    return GET(new Request("http://localhost/api/v1/messages/mensagem-1/media") as never, {
+      params: Promise.resolve({ id: "mensagem-1" }),
+    });
   }
 
   beforeEach(() => {
@@ -311,6 +315,8 @@ describe("a rota messages/[id]/media não re-busca do provedor o que expirou", (
     mensagem = {
       id: "mensagem-1",
       media_url: "https://provider.test/a.jpg",
+      direction: "inbound",
+      sent_via: "external_device",
       media_storage_path: null,
       media_mime: "image/jpeg",
       channel_session_id: "s",

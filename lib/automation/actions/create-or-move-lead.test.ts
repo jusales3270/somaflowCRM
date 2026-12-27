@@ -150,10 +150,12 @@ describe("create_or_move_lead — a régua de campos obrigatórios chega aqui (#
       { pipeline_id: PIPE, stage_id: ETAPA_PROPOSTA_UUID },
     );
 
-    // A automação reporta `failed` com a FRASE da recusa — é o que a aba
-    // Atividade mostra ao operador, e sem ela o erro vira um sucesso calado.
+    // #4297 — A automação reporta `failed` com o CÓDIGO da recusa, não com a
+    // frase: era a frase que o recibo trocava por `internal_error` (texto livre
+    // não entra no recibo — ele pode carregar nome, telefone, CPF). A frase que
+    // o operador lê agora vem do mapa da aba Atividade, por código.
     expect(resultado.status).toBe("failed");
-    expect(JSON.stringify(resultado)).toContain("Concorrente");
+    expect(resultado.error).toBe("required_fields_missing");
     // E a prova de que nada foi movido.
     expect(db.tabelas.crm_leads.find((l) => l.id === "lead-1")?.stage_id).toBe("novo");
   });
@@ -280,6 +282,29 @@ describe("create_or_move_lead — gatilho de contato (#958)", () => {
     expect(resultado).toEqual({ type: "create_or_move_lead", status: "success", detail: { moved: "lead-1" } });
     expect(db.tabelas.crm_leads).toHaveLength(1);
     expect(db.tabelas.crm_leads[0]?.stage_id).toBe("triagem");
+  });
+
+  it.each([PIPE, "other"])("stops before creating a duplicate when the lookup in %s fails", async (pipelineId) => {
+    const original = negocio("lead-1", "novo", { contact_id: "contato-1", pipeline_id: pipelineId, status: "open" });
+    const db = makeDb({
+      contacts: [{ id: "contato-1", organization_id: ORG_ID }],
+      pipelines: [funilRow({ id: PIPE, name: "Sales" })],
+      stages: [ETAPA_ORIGEM, ETAPA_DESTINO],
+      leads: [original],
+      readError: (table, filters) =>
+        table === "crm_leads" &&
+        filters.some(([key]) => key === "contact_id") &&
+        filters.some(([key]) => key === "pipeline_id") === (pipelineId === PIPE)
+          ? { code: "57014", message: "statement timeout" }
+          : null,
+    });
+    const ctx = ctxDoContato(db);
+    const result = await getAction("create_or_move_lead")!.execute(ctx, { pipeline_id: PIPE, stage_id: "triagem" });
+
+    expect(db.tabelas.crm_leads).toHaveLength(1);
+    expect(db.escritas).toEqual([]);
+    expect(ctx.context.lead).toBeUndefined();
+    expect(result).toMatchObject({ status: "failed", error: expect.stringContaining("statement timeout") });
   });
 
   it("contato SEM negócio no funil de destino: cria, como antes", async () => {

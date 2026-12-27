@@ -10,11 +10,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type pg from "pg";
 
 import { cnaePorCodigo, municipioPorCodigo } from "./catalogos";
-import { buscarPagina, creditosEstimados, ErroDaCnpja, POR_PAGINA } from "./cnpja";
+import { buscarPagina, ErroDaCnpja } from "./cnpja";
 import { lerCredencial, precoDaUnidade } from "./credenciais";
 import { centavosDosCreditos, registrarCusto } from "./custos";
 import { listarContatos } from "./decisores";
-import type { EmpresaB2b, FiltrosB2b } from "./schema";
+import { creditosEstimados, tamanhoDaPagina, type EmpresaB2b, type FiltrosB2b } from "./schema";
 
 export class ErroDaBuscaB2b extends Error {
   constructor(
@@ -98,10 +98,9 @@ async function lerPaginas(
   const teto = busca.filtros.max_resultados;
   try {
     for (let i = 0; i < PAGINAS_POR_PEDIDO && gravadas < teto; i += 1) {
-      const falta = teto - gravadas;
       const pagina = await buscarPagina(
         chave,
-        token ? { token } : { filtros: busca.filtros, limite: Math.min(POR_PAGINA, falta) },
+        token ? { token } : { filtros: busca.filtros, limite: tamanhoDaPagina(teto) },
       );
       const daPagina = Math.ceil(pagina.recebidos / 10);
       creditos += daPagina;
@@ -114,7 +113,9 @@ async function lerPaginas(
           referenciaId: busca.id,
         });
       total = pagina.total ?? total;
-      gravadas += await gravarEmpresas(db, org, busca.id, pagina.empresas.slice(0, falta));
+      // Tudo o que veio foi pago: a página que passa do teto entra inteira, porque o token já andou
+      // e o "Carregar mais" não a traria de volta.
+      gravadas += await gravarEmpresas(db, org, busca.id, pagina.empresas);
       token = pagina.proximo;
       if (!token || pagina.recebidos === 0) break;
     }
@@ -205,10 +206,10 @@ export async function listarBuscas(db: pg.Pool | pg.PoolClient, org: string) {
 
 export async function listarEmpresas(db: pg.Pool | pg.PoolClient, org: string, searchId: string) {
   const { rows } = await db.query(
-    "select id,cnpj,data,selected,score,score_band from prospecting_b2b_companies where organization_id=$1 and search_id=$2 order by capital_social desc nulls last,razao_social limit 5000",
+    "select id,cnpj,data,selected,score,score_band,sinais_buscados_em is not null as sinais_buscados from prospecting_b2b_companies where organization_id=$1 and search_id=$2 order by capital_social desc nulls last,razao_social limit 5000",
     [org, searchId],
   );
-  return rows as Array<{ id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score: number | null; score_band: string | null }>;
+  return rows as Array<{ id: string; cnpj: string; data: EmpresaB2b; selected: boolean; score: number | null; score_band: string | null; sinais_buscados: boolean }>;
 }
 
 function celula(valor: unknown): string {

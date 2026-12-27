@@ -10,19 +10,20 @@
  * O que a tela e o agente NÃO compartilham é o alcance: `conversations` tem RLS
  * por atendente, e esta lista devolve nome e telefone do contato. Por isso o
  * conjunto de conversas visíveis é resolvido ANTES, com o cliente de SESSÃO — é
- * a policy do banco que responde, não uma cópia da regra aqui —, e a divergência
- * vai declarada no argumento `visiveisPara` (o agente passa `"todas"`).
+ * a policy do banco que responde, não uma cópia da regra aqui — e entregue no
+ * argumento `visiveisPara`. O agente não tem sessão: o alcance dele é a organização,
+ * menos o que é de contato pessoal, e durante um turno só o contato da conversa.
  */
 import { randomUUID } from "node:crypto";
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { ok, fail } from "@/lib/api/wrappers";
-import { requireRole } from "@/lib/auth/require-role";
 import { conversasVisiveisDosCasos, listarChamados } from "@/lib/escalacao/chamados";
+import { IDIOMA_PADRAO } from "@/lib/i18n/idiomas";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
 import { traduzir } from "@/lib/i18n/dicionario";
 
 export const dynamic = "force-dynamic";
@@ -33,10 +34,19 @@ const querySchema = z.object({
 
 export async function GET(req: NextRequest): Promise<Response> {
   const requestId = randomUUID();
-  const authz = await requireRole("agent", { requestId, resource: "agent_cases" });
+  // Sessão OU token (Spec 33, R1): o token precisa de config:read e papel admin.
+  const authz = await resolveAuthDual(req, {
+    requestId,
+    resource: "agent_cases",
+    role: "agent",
+    scope: "config:read",
+    tokenRole: "admin",
+  });
   if (!authz.ok) return authz.response;
-  const t = (texto: string) => traduzir(texto, authz.user.idioma);
-  const { org } = authz;
+  const teto = await tetoDeEscritaDoToken(authz, "agent_cases", requestId);
+  if (teto) return teto;
+  const t = (texto: string) => traduzir(texto, authz.idioma ?? IDIOMA_PADRAO);
+  const org = { orgId: authz.organizationId };
 
   const parsed = querySchema.safeParse(
     Object.fromEntries(new URL(req.url).searchParams.entries()),
@@ -53,10 +63,16 @@ export async function GET(req: NextRequest): Promise<Response> {
     // aplicada) ANTES da leitura privilegiada. Manager e admin seguem vendo
     // tudo porque é `fn_can_view_conversation` que decide — eles são org-wide
     // por desenho, e não há regra de papel repetida aqui para desatualizar.
-    const visiveisPara = await conversasVisiveisDosCasos(await createClient(), org.orgId);
+    // Token: admin é org-wide por desenho, e o cliente dele é o de serviço — o
+    // recorte é a organização inteira, menos o contato pessoal de alguém.
+    // O universo acompanha a aba: na de abertos, só as conversas dos casos
+    // abertos entram no recorte (#5255).
+    const estado = parsed.data.status === "open" ? "abertos" : "fechados";
+    const visiveisPara = await conversasVisiveisDosCasos(authz.supabase, org.orgId, authz.actor, { estado });
     const { chamados, abertos } = await listarChamados(createAdminClient(), org.orgId, {
-      estado: parsed.data.status === "open" ? "abertos" : "fechados",
+      estado,
       visiveisPara,
+      contatoSeparado: authz.via === "token",
     });
     return ok({ cases: chamados, open_count: abertos }, { requestId });
   } catch (erro) {

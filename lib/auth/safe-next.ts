@@ -17,14 +17,22 @@
  * apostar num detalhe do framework.
  */
 export function safeNext(next: string | undefined | null, fallback: string): string {
+  // Endpoints internos do Sentry (/monitoring) ou APIs nunca são telas de destino pós-login.
+  if (next && (next.startsWith("/monitoring") || next.startsWith("/api/"))) return fallback;
+  return caminhoInterno(next, fallback);
+}
+
+/**
+ * A mesma allowlist, sem recusar `/api/`: para a PONTE que refaz a navegação que
+ * acabou de chegar (o PDF do Inbox aberto no celular é `/api/v1/messages/…/media`).
+ * O caminho vem do próprio pedido, nunca de um parâmetro que alguém escreve num link.
+ */
+export function caminhoInterno(next: string | undefined | null, fallback: string): string {
   if (!next) return fallback;
 
   // Só caminho absoluto-na-raiz. Isto já elimina "https://evil", "//evil",
   // "javascript:...", "data:..." e qualquer coisa com esquema.
   if (!next.startsWith("/")) return fallback;
-
-  // Endpoints internos do Sentry (/monitoring) ou APIs nunca são telas de destino pós-login.
-  if (next.startsWith("/monitoring") || next.startsWith("/api/")) return fallback;
 
   // "//host" e "/\host" são protocol-relative: o browser sai do site.
   if (next.startsWith("//") || next.startsWith("/\\")) return fallback;

@@ -11,6 +11,7 @@ import {
   crmGetQueueStatus,
 } from "@/lib/mcp/tools/governance";
 import { getQueueStatus } from "@/lib/routing/queue";
+import { logger } from "@/lib/logger";
 import type { McpContext } from "@/lib/mcp/types";
 
 vi.mock("@/lib/audit", () => ({ audit: vi.fn().mockResolvedValue(undefined) }));
@@ -129,9 +130,31 @@ describe("crm_assign_conversation", () => {
           p_reason: "transfer",
           p_expected_assignee: null,
           p_enforce_expected: true,
+          p_source_job_id: null,
         },
       },
     ]);
+  });
+
+  it("dentro do turno, informa o job de origem (é o que impede a revogação do próprio turno)", async () => {
+    const cap = makeCap();
+    const ctx = makeCtx(convAssigned(null), cap);
+    // `sourceJobId` é do RUNTIME: o modelo não escreve este campo, e é por isso
+    // que ele pode poupar o job da revogação sem abrir porta para a IA.
+    await crmAssignConversation.handler(
+      { conversation_id: CONV, to_user_id: USER_A, reason: "transfer" },
+      { ...ctx, sourceJobId: "job-do-turno" },
+    );
+    expect(cap.rpc[0]!.args.p_source_job_id).toBe("job-do-turno");
+  });
+
+  it("fora do turno (rota MCP, Inbox), não informa origem: nulo", async () => {
+    const cap = makeCap();
+    await crmAssignConversation.handler(
+      { conversation_id: CONV, to_user_id: USER_A, reason: "transfer" },
+      makeCtx(convAssigned(null), cap),
+    );
+    expect(cap.rpc[0]!.args.p_source_job_id).toBeNull();
   });
 
   it("corrida: 2 assigns idênticos ⇒ optimistic lock deixa 1 evento (2º idempotente)", async () => {
@@ -174,14 +197,54 @@ describe("crm_assign_conversation", () => {
     expect(cap.rpc).toEqual([]);
   });
 
-  it("cross-org negado: fn RAISE (guard INB-06a) ⇒ erro", async () => {
-    const cap = makeCap({ rpcResult: { data: null, error: { message: "destino não é membro" } } });
-    await expect(
-      crmAssignConversation.handler(
-        { conversation_id: CONV, to_user_id: USER_B, reason: "transfer" },
-        makeCtx(convAssigned(null), cap),
-      ),
-    ).rejects.toThrow(/membro/);
+  it("cross-org negado: fn RAISE (guard INB-06a) ⇒ erro com o nome da recusa, que também fica no log", async () => {
+    const noLog = vi.spyOn(logger, "error").mockImplementation(() => {});
+    // O texto é o que a função do banco levanta de verdade (`fn_conversation_assign`).
+    const cap = makeCap({ rpcResult: { data: null, error: { message: "assignee_not_eligible_member" } } });
+    const erro = await crmAssignConversation
+      .handler({ conversation_id: CONV, to_user_id: USER_B, reason: "transfer" }, makeCtx(convAssigned(null), cap))
+      .then(
+        () => null,
+        (e: Error) => e,
+      );
+
+    // O nome inteiro, e só ele: é a recusa que a função do banco escreveu para ser lida.
+    expect(erro?.message).toBe("assignee_not_eligible_member");
+    expect(noLog).toHaveBeenCalledWith(
+      "[mcp] a ferramenta não concluiu",
+      expect.objectContaining({
+        onde: "crm_assign_conversation.atribuir",
+        request_id: "req",
+        error: "assignee_not_eligible_member",
+      }),
+    );
+    noLog.mockRestore();
+  });
+
+  it("a atribuição não concluiu por motivo interno: a mensagem diz o que fazer, e o detalhe fica no log", async () => {
+    const detalhe = "detalhe-sentinela do teste 3f9b, linha 4";
+    const noLog = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const cap = makeCap({ rpcResult: { data: null, error: { message: detalhe, code: "57014" } } });
+    const erro = await crmAssignConversation
+      .handler({ conversation_id: CONV, to_user_id: USER_B, reason: "transfer" }, makeCtx(convAssigned(null), cap))
+      .then(
+        () => null,
+        (e: Error) => e,
+      );
+
+    expect(erro?.message).toMatch(/tente de novo/i);
+    expect(erro?.message).toContain("request_id req ");
+    expect(erro?.message).not.toContain(detalhe);
+    expect(noLog).toHaveBeenCalledWith(
+      "[mcp] a ferramenta não concluiu",
+      expect.objectContaining({
+        onde: "crm_assign_conversation.atribuir",
+        request_id: "req",
+        error: detalhe,
+        code: "57014",
+      }),
+    );
+    noLog.mockRestore();
   });
 
   it("input inválido: to_user_id null com reason=transfer ⇒ ZodError", async () => {

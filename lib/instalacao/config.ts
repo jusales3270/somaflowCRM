@@ -265,5 +265,155 @@ export async function voltarAoAmbiente(chave: string): Promise<ResultadoDaEscrit
   }
 }
 
+/**
+ * Grava SÓ se a chave ainda não tem linha, e devolve o valor que ficou — o
+ * gravado agora ou o que outra escrita pôs antes. É para o valor que o próprio
+ * sistema gera uma vez (o segredo de um webhook da instalação): duas primeiras
+ * gravações simultâneas com `gravarPelaTela` deixariam vencer a última, e o
+ * provedor assinaria com o segredo da outra.
+ *
+ * `null` quando nada ficou: sem chave de cifra (falha fechada, como a da tela)
+ * ou banco que recusou.
+ */
+export async function gravarSeAusente(
+  chave: string,
+  valor: string,
+  opcoes: { ehSegredo: boolean },
+): Promise<string | null> {
+  const linha: Record<string, unknown> = {
+    chave,
+    eh_segredo: opcoes.ehSegredo,
+    semeado_do_env: false,
+  };
+  if (opcoes.ehSegredo) {
+    try {
+      const envelope = encryptKey(valor);
+      linha.ciphertext = bufToBytea(envelope.ciphertext);
+      linha.iv = bufToBytea(envelope.iv);
+      linha.tag = bufToBytea(envelope.tag);
+      linha.last4 = envelope.last4;
+    } catch (erro) {
+      aviso(chave, "sem chave de cifra, nada gravado", erro);
+      return null;
+    }
+  } else {
+    linha.valor = valor;
+  }
+  try {
+    const { error } = await createAdminClient()
+      .from("platform_config")
+      .upsert(linha, { onConflict: "chave", ignoreDuplicates: true });
+    if (error) {
+      aviso(chave, "o banco recusou a gravação", error.message);
+      return null;
+    }
+  } catch (erro) {
+    aviso(chave, "a gravação falhou", erro);
+    return null;
+  }
+  const gravada = await lerLinha(chave);
+  if (gravada === null || gravada === "erro") return null;
+  return emClaro(gravada)?.valor ?? null;
+}
+
+/**
+ * Várias linhas de knob numa ida só, com a falha VISÍVEL: `"erro"` quando o
+ * banco não respondeu. Só as linhas que existem entram no mapa; segredo nunca.
+ *
+ * `valorDaInstalacao` não serve para quem decide por falha fechada: ele engole o
+ * erro e cai no `.env`, e lá "o banco não falou" fica igual a "ninguém
+ * escolheu" — que, para o canal de recados, é o padrão LIGADO.
+ */
+export async function linhasDaInstalacao(
+  chaves: readonly string[],
+): Promise<ReadonlyMap<string, string> | "erro"> {
+  try {
+    const { data, error } = await createAdminClient()
+      .from("platform_config")
+      .select("chave, valor, eh_segredo")
+      .in("chave", [...chaves])
+      // Mesmo opt-out da deduplicação de `fetch` do Next que `lerLinha` explica.
+      .abortSignal(new AbortController().signal);
+    if (error) {
+      aviso(chaves.join(","), "o banco recusou a leitura", error.message);
+      return "erro";
+    }
+    const linhas = (data ?? []) as Array<{ chave: string; valor: string | null; eh_segredo: boolean }>;
+    return new Map(
+      linhas.flatMap((l) => (!l.eh_segredo && l.valor !== null ? [[l.chave, l.valor] as const] : [])),
+    );
+  } catch (erro) {
+    aviso(chaves.join(","), "a leitura do banco falhou", erro);
+    return "erro";
+  }
+}
+
+/**
+ * Grava várias linhas de knob num único `upsert` — ou todas, ou nenhuma. É para
+ * escolhas que só fazem sentido juntas (as três chaves dos recados).
+ */
+export async function gravarLinhasDaInstalacao(
+  valores: Readonly<Record<string, string>>,
+  ator: string | null,
+): Promise<boolean> {
+  const linhas = Object.entries(valores).map(([chave, valor]) => ({
+    chave,
+    valor,
+    eh_segredo: false,
+    semeado_do_env: false,
+    ciphertext: null,
+    iv: null,
+    tag: null,
+    last4: null,
+    updated_by: ator,
+  }));
+  if (linhas.length === 0) return true;
+  try {
+    const { error } = await createAdminClient().from("platform_config").upsert(linhas, { onConflict: "chave" });
+    if (error) {
+      aviso(Object.keys(valores).join(","), "o banco recusou a gravação", error.message);
+      return false;
+    }
+    return true;
+  } catch (erro) {
+    aviso(Object.keys(valores).join(","), "a gravação falhou", erro);
+    return false;
+  }
+}
+
+/**
+ * Troca o valor de um knob SÓ se ele ainda é `anterior` — o que quem chama leu.
+ * É para estado que só pode andar para a frente com mais de um processo do app
+ * de pé: um `upsert` cego devolveria ao banco o que este processo leu antes, por
+ * cima do que o outro acabou de gravar.
+ *
+ * `false` = a linha já não tem `anterior` (ou não existe): nada foi escrito, e
+ * quem chama relê e decide de novo. A linha que ainda não existe nasce por
+ * `gravarSeAusente`.
+ */
+export async function trocarLinhaDaInstalacao(
+  chave: string,
+  anterior: string,
+  novo: string,
+): Promise<boolean | "erro"> {
+  try {
+    const { data, error } = await createAdminClient()
+      .from("platform_config")
+      .update({ valor: novo })
+      .eq("chave", chave)
+      .eq("eh_segredo", false)
+      .eq("valor", anterior)
+      .select("chave");
+    if (error) {
+      aviso(chave, "o banco recusou a gravação", error.message);
+      return "erro";
+    }
+    return (data ?? []).length === 1;
+  } catch (erro) {
+    aviso(chave, "a gravação falhou", erro);
+    return "erro";
+  }
+}
+
 /** Reexportado para quem semeia a partir do `.env` na primeira leitura. */
 export { precisaSemear };

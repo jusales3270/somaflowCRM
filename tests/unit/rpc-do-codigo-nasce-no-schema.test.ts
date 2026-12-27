@@ -478,7 +478,7 @@ describe("todo `.rpc(\"nome\")` do código nasce no schema versionado", () => {
     // ⚠️ ÍNDICE DE LINHA, e é de propósito (dito no cabeçalho): a sonda mede que a
     // menção está num COMENTÁRIO. Editar acima desta linha no `kpis/route.ts`
     // desloca o índice e este caso fica vermelho pedindo a atualização — foi o que
-    // aconteceu no recorte do KPI de LGPD, que subiu a menção da 81 para a 93.
+    // aconteceu no recorte do KPI de LGPD, que subiu a menção da 81 para a 93 (e o catch do guarda, que a desceu para a 92; e o import do #6750, que a levou de volta para a 93).
     const linha = ler("app/api/v1/admin/dashboard/kpis/route.ts").split("\n")[92] ?? "";
     expect(linha, "a menção de controle mudou de lugar — atualize este teste e o cabeçalho").toContain(
       "fn_admin_ai_budget_warning_count",

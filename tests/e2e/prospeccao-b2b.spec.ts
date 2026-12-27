@@ -19,7 +19,8 @@
  *      falta não paga a próxima revelação; toda chamada saiu com teto e chave de
  *      idempotência.
  *  10. Remove um decisor ("não buscar de novo") e exporta: uma linha por decisor.
- *  11. Uso e orçamento mostra o custo da CNPJá e do Treg.
+ *  11. Leva as marcadas para o funil: confere, leva, e conferir de novo diz que já estão lá.
+ *  12. Uso e orçamento mostra o custo da CNPJá e do Treg.
  *
  * Os provedores são dublês: CNPJá (`scripts/duble-cnpja-e2e.mjs`, porta 3994),
  * Treg (`scripts/duble-treg-e2e.mjs`, 3993) e Jev (`scripts/duble-jev-e2e.mjs`,
@@ -67,6 +68,11 @@ async function limparBuscasDeTeste(org: string): Promise<void> {
     .eq("organization_id", org)
     .eq("name", "Software em Campinas");
   if (error) throw new Error(`limpar buscas de teste: ${error.message}`);
+  // O que o passo 11 leva para o CRM: negócio primeiro, depois o contato dele.
+  for (const tabela of ["crm_leads", "contacts"] as const) {
+    const r = await admin.from(tabela).delete().eq("organization_id", org).eq("source", "prospeccao_b2b");
+    if (r.error) throw new Error(`limpar ${tabela} de teste: ${r.error.message}`);
+  }
 }
 
 async function subir(script: string, env: Record<string, string>, saude: string, nome: string) {
@@ -105,7 +111,10 @@ test.describe("prospecção B2B por CNPJ", () => {
 
   test.afterAll(async () => {
     for (const d of duboes) d.kill("SIGTERM");
-    if (orgId) await limparOJev(orgId);
+    if (orgId) {
+      await limparOJev(orgId);
+      await limparBuscasDeTeste(orgId);
+    }
   });
 
   test("busca por CNAE, cidade e porte; carrega mais; exporta só as marcadas", async ({ page }) => {
@@ -243,15 +252,69 @@ test.describe("prospecção B2B por CNPJ", () => {
     await expect(comDecisor).toHaveCount(3);
     await page.screenshot({ path: path.join(EVIDENCIA, "03-decisores.png"), fullPage: true });
 
+    // Um sinal de compra já achado (a busca na Serper é paga e tem teste próprio): a recarga do passo 10 o mostra.
+    const { url, serviceRole } = credenciaisSupabaseDeTeste();
+    const admin = createClient(url, serviceRole, { auth: { persistSession: false } });
+    const { data: marcada } = await admin
+      .from("prospecting_b2b_companies")
+      .select("id, cnpj")
+      .eq("organization_id", orgId)
+      .eq("selected", true)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .single();
+    const { error: erroDoSinal } = await admin.from("prospecting_b2b_signals").insert({
+      organization_id: orgId,
+      company_id: marcada!.id,
+      tipo: "expansao",
+      titulo: "Empresa amplia a fábrica",
+      url: "https://noticias.exemplo.test/ampliacao",
+    });
+    expect(erroDoSinal).toBeNull();
+
     // 10. Remove um decisor (não buscar de novo) e exporta: uma linha por decisor.
     const primeiro = comDecisor.first();
     await primeiro.getByRole("button", { name: /Remover e não buscar de novo/ }).click();
     await expect(comDecisor).toHaveCount(2);
+    await expect(page.getByTestId("b2b-sinal")).toContainText("Ampliando: Empresa amplia a fábrica");
     const csv2 = await (await page.request.get((await exportar.getAttribute("href"))!)).text();
     expect(csv2).toContain("Decisor;Cargo;E-mail do decisor");
     expect(csv2.match(/;verificado;/g)?.length, "dois decisores verificados no CSV").toBe(2);
 
-    // 11. Uso e orçamento: o custo da CNPJá e do Treg, fora do teto de IA.
+    // 11. Leva as 19 marcadas para o funil: confere antes, e repetir não duplica.
+    const funil = page.getByTestId("b2b-funil");
+    await funil.getByRole("button", { name: /Conferir as marcadas/ }).click();
+    const conferencia = page.getByTestId("b2b-funil-conferencia");
+    await expect(conferencia).toContainText("19 entram · 0 ficam de fora · 17 sem decisor", { timeout: 30_000 });
+    const destino = page.locator("#b2b-funil-destino");
+    await expect(destino.locator("option")).not.toHaveCount(1);
+    await destino.selectOption({ index: 1 });
+    await page.screenshot({ path: path.join(EVIDENCIA, "05-levar-para-o-funil.png"), fullPage: true });
+    await funil.getByRole("button", { name: "Levar para o funil", exact: true }).click();
+    await expect(page.getByTestId("b2b-funil-feito")).toContainText("19 negócios criados", { timeout: 60_000 });
+    const { data: contatos } = await admin
+      .from("contacts")
+      .select("phone_number, source_metadata")
+      .eq("organization_id", orgId)
+      .eq("source", "prospeccao_b2b");
+    expect(contatos).toHaveLength(19);
+    const comPrazo = (contatos ?? []).filter((c) => (c.source_metadata as { retencao_ate?: string }).retencao_ate);
+    expect(comPrazo, "o decisor leva o prazo de guarda para o CRM").toHaveLength(2);
+    const { data: negocio } = await admin
+      .from("crm_leads")
+      .select("source_metadata")
+      .eq("organization_id", orgId)
+      .eq("external_id", marcada!.cnpj)
+      .single();
+    expect(negocio?.source_metadata, "o sinal vai com o negócio, para a cadência usar").toMatchObject({ sinal: { tipo: "expansao" } });
+    await funil.getByRole("button", { name: /Conferir as marcadas/ }).click();
+    await expect(conferencia).toContainText("0 entram · 19 ficam de fora");
+    await expect(page.getByTestId("b2b-funil-fora")).toContainText("Já está no funil: 19");
+
+    await page.reload();
+    await expect(page.getByTestId("b2b-placar")).toContainText("empresas levadas ao funil nos últimos 90 dias", { timeout: 30_000 });
+
+    // 12. Uso e orçamento: o custo da CNPJá e do Treg, fora do teto de IA.
     await page.goto("/app/ai/usage");
     const custo = page.getByTestId("custo-dos-provedores");
     await expect(custo).toBeVisible({ timeout: 30_000 });

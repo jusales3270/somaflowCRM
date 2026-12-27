@@ -23,9 +23,9 @@ import { type NextRequest } from "next/server";
 import { ApiError } from "@/lib/api/types";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
-import { requireRole } from "@/lib/auth/require-role";
+import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
+import { pessoaisEntre } from "@/lib/inbox/contato-e-pessoal";
 import { contactsMergeSchema, validateRequest } from "@/lib/schemas";
-import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -82,9 +82,17 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const requestId = randomUUID();
 
-  const authz = await requireRole("manager", { requestId, resource: "contact" });
+  // Sessão OU token de integração (Spec 33, R2): `mcp:write` e papel `manager`.
+  // A organização sai da sessão ou da LINHA DO TOKEN.
+  const authz = await resolveAuthDual(req, {
+    requestId,
+    resource: "contact",
+    role: "manager",
+    scope: "mcp:write",
+  });
   if (!authz.ok) return authz.response;
-  const { user, org } = authz;
+  const teto = await tetoDeEscritaDoToken(authz, "contacts", requestId);
+  if (teto) return teto;
 
   let input;
   try {
@@ -99,9 +107,21 @@ export async function POST(req: NextRequest): Promise<Response> {
     throw err;
   }
 
-  const supabase = await createClient();
+  // Token não junta ficha pessoal: ela responde como a que não está disponível.
+  if (authz.via === "token") {
+    const { primary_contact_id: principal, secondary_contact_ids: secundarios } = input;
+    const pessoais = await pessoaisEntre(authz.organizationId, "contacts", [principal, ...secundarios]);
+    if (pessoais.size > 0) {
+      const { code, message, status } = pessoais.has(principal)
+        ? DESFECHOS.contato_principal_indisponivel!
+        : DESFECHOS.contato_secundario_indisponivel!;
+      return fail(code, message, status, { requestId });
+    }
+  }
+
+  const supabase = authz.supabase;
   const { data, error } = await supabase.rpc("fn_mesclar_contatos", {
-    p_organization_id: org.orgId,
+    p_organization_id: authz.organizationId,
     p_contato_principal: input.primary_contact_id,
     p_contatos_secundarios: input.secondary_contact_ids,
   });
@@ -131,8 +151,9 @@ export async function POST(req: NextRequest): Promise<Response> {
   // sairia da fusão sem registro em lugar algum se esta linha não existisse.
   await audit({
     action: "contact.merged",
-    actorUserId: user.id,
-    organizationId: org.orgId,
+    actorUserId: authz.actor.type === "user" ? authz.actor.id : null,
+    actorApiTokenId: authz.apiTokenId ?? null,
+    organizationId: authz.organizationId,
     resourceType: "contact",
     resourceId: input.primary_contact_id,
     requestId,

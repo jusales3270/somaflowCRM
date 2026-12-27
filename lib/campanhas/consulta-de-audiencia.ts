@@ -13,11 +13,13 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { CAMPANHAS_VIVAS, limiteDeSilencio, usaNegocio, type FiltroDeAudiencia } from "./audiencia";
+import { CAMPANHAS_VIVAS, limiteDeSilencio, temAlgumCriterio, usaNegocio, type FiltroDeAudiencia } from "./audiencia";
 import { nomeDoContato } from "@/lib/contacts/rotulo-do-contato";
 import { recusouMarketing, type CandidatoDaAudiencia } from "./elegibilidade";
 import { camposUsadosNoTexto, type CamposPersonalizados } from "./renderizador";
+import type { CampanhaQuePrende, StatusDaCampanha } from "./tipos";
 import { buscaEmLotes } from "@/lib/supabase/em-lotes";
+import { lerPaginado } from "@/lib/supabase/pagina";
 
 /**
  * O teto de linhas por resposta do PostgREST (`max_rows` em `supabase/config.toml`).
@@ -63,6 +65,8 @@ interface LinhaDeContato {
   name: string | null;
   display_name: string | null;
   phone_number: string | null;
+  /** `contacts.email`, único por organização — o endereço do canal de e-mail (#3441). */
+  email: string | null;
   is_blocked: boolean;
   is_personal: boolean;
   is_anonymized: boolean;
@@ -72,10 +76,15 @@ interface LinhaDeContato {
 }
 
 /** As colunas de sempre, mais os campos personalizados quando o TEXTO os usa. */
-const COLUNAS_DO_CONTATO = "id, name, display_name, phone_number, is_blocked, is_personal, is_anonymized, consent";
+const COLUNAS_DO_CONTATO =
+  "id, name, display_name, phone_number, email, is_blocked, is_personal, is_anonymized, consent";
 
 /**
  * Os candidatos do recorte, e o recibo de truncamento.
+ *
+ * A linha lida carrega TELEFONE e E-MAIL: quem escolhe o endereço do canal é a
+ * classificação (`classificarAudiencia`), e ela precisa dos dois porque os dois
+ * canais de campanha existem agora (#3441).
  *
  * `truncado` só é verdadeiro quando o recorte bate o teto de
  * `TETO_DE_IDS_DE_NEGOCIO` E há pelo menos uma linha além dele — a prévia
@@ -83,12 +92,23 @@ const COLUNAS_DO_CONTATO = "id, name, display_name, phone_number, is_blocked, is
  */
 export async function buscarCandidatos(
   admin: SupabaseClient,
-  entrada: { organizationId: string; filtro: FiltroDeAudiencia; agora: Date; corpo?: string },
+  entrada: {
+    organizationId: string;
+    filtro: FiltroDeAudiencia;
+    agora: Date;
+    corpo?: string;
+    /**
+     * Campanha com modelo aprovado não tem texto para varrer: quem diz que os
+     * campos do negócio valem a consulta é o mapa de variáveis (migration 0710).
+     */
+    lerCamposDoNegocio?: boolean;
+  },
 ): Promise<{ candidatos: CandidatoDaAudiencia[]; truncado: boolean }> {
   const { organizationId, filtro, agora } = entrada;
   // O corpo entra SÓ para decidir se as colunas de campo personalizado valem a
   // consulta: texto de `{{nome}}` não puxa jsonb de 5.000 linhas em toda prévia.
-  const camposDoTexto = camposUsadosNoTexto(entrada.corpo ?? "");
+  const doTexto = camposUsadosNoTexto(entrada.corpo ?? "");
+  const camposDoTexto = { ...doTexto, lead: doTexto.lead || entrada.lerCamposDoNegocio === true };
   const colunasDeContato = camposDoTexto.contato ? ", custom_fields" : "";
 
   // ─── Os contatos que têm negócio no recorte ───
@@ -152,9 +172,6 @@ export async function buscarCandidatos(
       }
     }
     idsPorNegocio = [...new Set(linhasDeNegocio.map((l) => l.contact_id))];
-    // Recorte de negócio que não achou ninguém é recorte vazio, não recorte
-    // ausente: seguir sem o `in` devolveria a organização inteira.
-    if (idsPorNegocio.length === 0) return { candidatos: [], truncado };
   }
 
   // ─── A consulta de contatos ───
@@ -207,7 +224,8 @@ export async function buscarCandidatos(
   // então o PostgREST não infere as colunas e devolve o tipo genérico: o `unknown`
   // é o preço, e `LinhaDeContato` continua sendo conferido por quem monta a linha.
   let linhas: LinhaDeContato[];
-  if (idsPorNegocio) {
+  if (idsPorNegocio !== null) {
+    // An empty pipeline gives zero batches. Manual additions still apply below.
     // Cada lote traz no MÁXIMO 100 linhas (um id por contato, e os lotes do
     // `buscaEmLotes` têm 100 ids), então a união é o recorte inteiro — a
     // exclusão e o corte global acontecem UMA vez, no fim. Um `.limit` por lote
@@ -224,6 +242,13 @@ export async function buscarCandidatos(
     // o contrário do `ORDER BY` do Postgres. Com timestamp em UTC no formato do
     // PostgREST e uuid em hex minúsculo, a ordem de bytes é a do banco.
     linhas.sort((a, b) => ordinal(a.created_at, b.created_at) || ordinal(a.id, b.id));
+  } else if (
+    filtro.incluir_contatos.length > 0 &&
+    !temAlgumCriterio({ ...filtro, incluir_contatos: [] })
+  ) {
+    // The explicit list is the entire audience. An unfiltered query here would
+    // add the oldest contacts before the selected IDs are loaded below.
+    linhas = [];
   } else {
     // Sem recorte de negócio não há por onde fatiar: uma consulta, por keyset em
     // (`created_at`, `id`) — a página CURTA não prova nada quando o `max_rows`
@@ -289,6 +314,10 @@ export async function buscarCandidatos(
       contactId: l.id,
       nome: nomeDoContato(l),
       telefone: l.phone_number,
+      // O e-mail entra SEMPRE na linha lida: custa uma coluna escalar, e a
+      // prévia de uma campanha de e-mail precisa dele para contar quem fica de
+      // fora. O recorte de WhatsApp simplesmente não olha para ele.
+      email: l.email,
       bloqueado: l.is_blocked,
       pessoal: l.is_personal === true,
       anonimizado: l.is_anonymized,
@@ -308,9 +337,10 @@ export async function buscarCandidatos(
  */
 export async function camposDoDestinatario(
   admin: SupabaseClient,
-  entrada: { organizationId: string; contactId: string; corpo: string },
+  entrada: { organizationId: string; contactId: string; corpo: string; lerCamposDoNegocio?: boolean },
 ): Promise<{ lead?: CamposPersonalizados | null; contato?: CamposPersonalizados | null }> {
-  const campos = camposUsadosNoTexto(entrada.corpo);
+  const doTexto = camposUsadosNoTexto(entrada.corpo);
+  const campos = { ...doTexto, lead: doTexto.lead || entrada.lerCamposDoNegocio === true };
   if (!campos.lead && !campos.contato) return {};
   const saida: { lead?: CamposPersonalizados | null; contato?: CamposPersonalizados | null } = {};
   if (campos.contato) {
@@ -418,24 +448,80 @@ export async function contatosJaEmCampanha(
   organizationId: string,
   exceto?: string,
 ): Promise<Set<string>> {
+  const presos = await campanhasQuePrendem(admin, organizationId, { exceto });
+  return new Set(presos.keys());
+}
+
+/**
+ * Quem prende cada contato — a MESMA conta de `contatosJaEmCampanha`, com o
+ * nome da campanha.
+ *
+ * A legenda da tela dizia "já está em outra campanha ainda não concluída" e
+ * mandava o operador procurar à mão qual era (e descobrir sozinho que pausada
+ * conta). O dado já estava na consulta: `campaigns.name` e `campaigns.status`
+ * vêm na mesma leitura que decide o veto, então nomear não custa consulta nova —
+ * só as duas colunas.
+ *
+ * `contactIds` limita a leitura à página que a tela está mostrando (a lista de
+ * destinatários); sem ele, a conta é da organização inteira, como antes.
+ */
+export async function campanhasQuePrendem(
+  admin: SupabaseClient,
+  organizationId: string,
+  opts: { exceto?: string; contactIds?: readonly string[] } = {},
+): Promise<Map<string, CampanhaQuePrende>> {
+  const presos = new Map<string, CampanhaQuePrende>();
+  if (opts.contactIds && opts.contactIds.length === 0) return presos;
+
   let vivas = admin
     .from("campaigns")
-    .select("id")
+    .select("id, name, status")
     .eq("organization_id", organizationId)
     .in("status", CAMPANHAS_VIVAS);
-  if (exceto) vivas = vivas.neq("id", exceto);
+  if (opts.exceto) vivas = vivas.neq("id", opts.exceto);
   const { data: campanhas, error } = await vivas;
   if (error) throw new Error(`audiência: campanhas vivas — ${error.message}`);
-  const ids = (campanhas ?? []).map((c) => (c as { id: string }).id);
-  if (ids.length === 0) return new Set();
+  const porId = new Map(
+    ((campanhas ?? []) as Array<{ id: string; name: string; status: StatusDaCampanha }>).map((c) => [
+      c.id,
+      c,
+    ]),
+  );
+  if (porId.size === 0) return presos;
 
-  const { data, error: erroDest } = await admin
-    .from("campaign_recipients")
-    .select("contact_id")
-    .eq("organization_id", organizationId)
-    .in("campaign_id", ids);
-  if (erroDest) throw new Error(`audiência: comprometidos — ${erroDest.message}`);
-  return new Set((data ?? []).map((r) => (r as { contact_id: string }).contact_id));
+  // A campaign can have more recipients than PostgREST returns in one page.
+  // Keep the earliest campaign for each contact, even across tied timestamps.
+  let cursor: CursorDeLeitura | null = null;
+  for (;;) {
+    let destinos = admin
+      .from("campaign_recipients")
+      .select("id, contact_id, campaign_id, created_at", cursor ? undefined : { count: "exact" })
+      .eq("organization_id", organizationId)
+      .in("campaign_id", [...porId.keys()])
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .limit(PAGINA_DO_POSTGREST);
+    if (opts.contactIds) destinos = destinos.in("contact_id", [...opts.contactIds]);
+    if (cursor) destinos = destinos.or(filtroDepoisDoCursor(cursor, "asc"));
+    const { data, count, error: erroDest } = await destinos;
+    if (erroDest) throw new Error(`audiência: comprometidos — ${erroDest.message}`);
+    if (!data?.length) break;
+
+    for (const linha of data) {
+      if (presos.has(linha.contact_id)) continue;
+      const campanha = porId.get(linha.campaign_id);
+      if (!campanha) continue;
+      presos.set(linha.contact_id, { id: campanha.id, nome: campanha.name, status: campanha.status });
+    }
+    if (count !== null && data.length >= count) break;
+    const ultima = data[data.length - 1]!;
+    const novo: CursorDeLeitura = { created_at: ultima.created_at, id: ultima.id };
+    if (cursor && !avancou(cursor, novo, "asc")) {
+      throw new Error("audiência: audiencia_page_did_not_advance");
+    }
+    cursor = novo;
+  }
+  return presos;
 }
 
 function ordinal(a: string, b: string): number {
@@ -445,4 +531,43 @@ function ordinal(a: string, b: string): number {
 /** Aspas para o literal de array do Postgres — etiqueta com vírgula quebraria o `{a,b}`. */
 function citar(valor: string): string {
   return `"${valor.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+
+/**
+ * Quem já desligou o marketing desta empresa NA PLATAFORMA (erro `131050` num
+ * envio anterior de campanha). A plataforma não avisa por webhook à parte: o
+ * único rastro é a falha. Mandar de novo não entrega, não é cobrado e só
+ * aumenta a conta de falhas do número — então a pessoa sai da lista com
+ * `recusou_marketing`, o mesmo motivo de quem recusou pelo cadastro.
+ *
+ * Os dois formatos do rastro: o oficial direto grava o código em
+ * `last_error_code`; o parceiro grava o rótulo dele ali e o código no começo
+ * do detalhe (`"131050 — …"`).
+ */
+export async function contatosQueRecusaramMarketingNaPlataforma(
+  admin: SupabaseClient,
+  organizationId: string,
+): Promise<Set<string>> {
+  // Paginada até o fim provado, sem teto de páginas: o `.limit(10_000)` que
+  // estava aqui voltava com no máximo `max_rows` (1.000) linhas, e quem recusou
+  // depois da milésima voltava a receber campanha. Ordem estável em
+  // (`created_at`, `id`) para a página seguinte não pular ninguém.
+  const { linhas, erro } = await lerPaginado<{ contact_id: string }>(
+    (inicio, fim, contar) =>
+      admin
+        .from("campaign_recipients")
+        .select("contact_id", contar ? { count: "exact" } : undefined)
+        .eq("organization_id", organizationId)
+        .eq("status", "failed")
+        .or("last_error_code.eq.131050,last_error_detail.like.131050*")
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .range(inicio, fim),
+    Number.POSITIVE_INFINITY,
+  );
+  // Falha fechada: sem a lista inteira, melhor não preparar a campanha do que
+  // mandar para quem recusou.
+  if (erro) throw new Error(`audiência: recusas de marketing na plataforma — ${erro}`);
+  return new Set(linhas.map((l) => l.contact_id));
 }

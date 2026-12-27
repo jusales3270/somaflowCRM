@@ -26,7 +26,8 @@
  * Awaitable, mas NUNCA LANÇA: telemetria que falha não pode derrubar uma
  * ligação em curso. A falha vai para o log.
  */
-import { codigoDoErro, providerDoModelo } from "@/lib/ai/log-invocation";
+import { redigirMensagemDoProvedor } from "@/lib/agent-engine/edge/llm/run-model-call";
+import { codigoDoErro, provedorDaChamada } from "@/lib/ai/log-invocation";
 import { logger } from "@/lib/logger";
 import type { createAdminClient } from "@/lib/supabase/admin";
 
@@ -65,7 +66,8 @@ export async function registrarChamadaDeIa(admin: Admin, chamada: ChamadaDeIa): 
       contact_id:
         chamada.contact_id && chamada.contact_id.trim() !== "" ? chamada.contact_id : null,
       purpose: chamada.purpose,
-      provider: chamada.provider ?? providerDoModelo(chamada.model),
+      // A MESMA régua de `logInvocation` (importada, nunca copiada — #3098).
+      provider: provedorDaChamada(chamada.provider, chamada.model),
       model: chamada.model,
       input_tokens: Math.max(0, Math.round(chamada.input_tokens)),
       output_tokens: Math.max(0, Math.round(chamada.output_tokens)),
@@ -73,7 +75,7 @@ export async function registrarChamadaDeIa(admin: Admin, chamada: ChamadaDeIa): 
       latency_ms: Math.max(0, Math.round(chamada.latency_ms)),
       status: erro ? "erro" : "ok",
       error_code: erro ? codigoDoErro({ ...erro }) : null,
-      error_message: erro ? erro.message.slice(0, 500) : null,
+      error_message: erro ? redigirMensagemDoProvedor(erro.message) : null,
     });
     if (error) {
       logger.warn("[llm-calls] insert failed", {

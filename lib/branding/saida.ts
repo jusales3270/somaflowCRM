@@ -43,7 +43,7 @@
  * `/admin/marca` mostra ao operador.
  */
 
-import { DEFAULT_APP_NAME, DEFAULT_LOGO_URL } from "@/lib/branding";
+import { DEFAULT_APP_NAME, DEFAULT_LOGO_URL, enderecoDoPedidoDeEstrela } from "@/lib/branding";
 import { env } from "@/lib/env";
 import { valorDaInstalacao } from "@/lib/instalacao/config";
 import { logger } from "@/lib/logger";
@@ -108,23 +108,17 @@ export const NEUTROS_DE_SAIDA = {
   texto: stop(REGUA_DO_PRODUTO.claro.neutros, 9),
   /** Rodapé, legenda, aviso — o que não é a mensagem principal. */
   suave: stop(REGUA_DO_PRODUTO.claro.neutros, 5),
+  /** Texto pequeno de e-mail sobre papel claro, com contraste de leitura. */
+  secundario: stop(REGUA_DO_PRODUTO.claro.neutros, 6),
   /** Fundo da página do e-mail. */
   fundo: stop(REGUA_DO_PRODUTO.claro.neutros, 0),
+  /** Papel sobre o fundo, com a mesma superfície clara da interface. */
+  superficie:
+    REGUA_DO_PRODUTO.claro.base.find((token) => token.chave === "--color-surface")?.hex ??
+    stop(REGUA_DO_PRODUTO.claro.neutros, 0),
   /** Régua e borda. */
   linha: stop(REGUA_DO_PRODUTO.claro.neutros, 2),
 } as const;
-
-/**
- * O logo como o e-mail pode usá-lo: só URL ABSOLUTA http(s).
- *
- * O e-mail é aberto fora do app, então um caminho do próprio servidor
- * (`/logo.png`, o logo padrão desta distribuição) não resolve em lugar nenhum e
- * vira o ícone de imagem quebrada no topo do primeiro e-mail que a pessoa recebe.
- * Nesse caso, e-mail sem logo — o nome em texto já está lá.
- */
-export function logoParaEmail(logoUrl: string | null): string | null {
-  return logoUrl !== null && /^https?:\/\//i.test(logoUrl) ? logoUrl : null;
-}
 
 /** O que sobra quando nada pôde ser lido. Uma instalação funcionando. */
 function padraoDoProduto(): MarcaDeSaida {
@@ -192,10 +186,15 @@ async function settingsDaOrganizacao(organizationId: string): Promise<unknown> {
  * `lib/event-log/register-handlers.ts:12` é importado só por
  * `app/api/v1/cron/event-log-drain/route.ts:21`; `Dockerfile.worker` roda
  * `workers/agent-worker/main.ts`, que não importa e-mail nenhum).
+ *
+ * `semMemo` é só de quem envia: a fachada mantém seu memo de leitura.
  */
-export async function marcaDaSaida(organizationId: string | null): Promise<MarcaDeSaida> {
+export async function marcaDaSaida(
+  organizationId: string | null,
+  opcoes: { semMemo?: boolean } = {},
+): Promise<MarcaDeSaida> {
   try {
-    const linha = await marcaDaInstalacao();
+    const linha = await marcaDaInstalacao({ semMemo: opcoes.semMemo });
     const marca =
       organizationId === null
         ? resolverMarca([camadaDaInstalacao(linha), camadaDoAmbiente(env)], REGUA_DO_PRODUTO)
@@ -228,9 +227,13 @@ export async function marcaDaSaida(organizationId: string | null): Promise<Marca
       },
     };
   } catch (erro) {
-    avisarUmaVez("resolucao|excecao", "marca de saída: resolução falhou; vale o padrão do produto", {
-      detalhe: erro instanceof Error ? erro.message : String(erro),
-    });
+    avisarUmaVez(
+      "resolucao|excecao",
+      "marca de saída: resolução falhou; vale o padrão do produto",
+      {
+        detalhe: erro instanceof Error ? erro.message : String(erro),
+      },
+    );
     return padraoDoProduto();
   }
 }
@@ -255,4 +258,32 @@ export async function marcaDaSaida(organizationId: string | null): Promise<Marca
 export async function emailDeSuporte(): Promise<string> {
   const { valor } = await valorDaInstalacao("SUPPORT_EMAIL");
   return (valor ?? "").trim();
+}
+
+/**
+ * O endereço do pedido de estrela para quem está olhando, ou `null`.
+ *
+ * Mora aqui porque é este módulo que resolve, fora do layout, a marca da
+ * instalação e a da organização — as mesmas duas pilhas que decidem o logo.
+ * Quem não é dono da instalação não paga leitura nenhuma.
+ *
+ * ⚠️ Limite conhecido: `marcaDaSaida` degrada para o padrão do produto quando a
+ * leitura falha. Numa instalação com marca SÓ no banco, uma falha de leitura
+ * faria o pedido aparecer — ao dono da instalação, nunca ao cliente dele, e na
+ * mesma hora em que a barra lateral também mostraria o logo do produto.
+ */
+export async function enderecoDaEstrelaPara(
+  adminDaPlataforma: boolean,
+  organizationId: string | null,
+): Promise<string | null> {
+  if (!adminDaPlataforma) return null;
+  const [instalacao, organizacao] = await Promise.all([
+    marcaDaSaida(null),
+    marcaDaSaida(organizationId),
+  ]);
+  return enderecoDoPedidoDeEstrela({
+    adminDaPlataforma,
+    marcaDaInstalacao: { name: instalacao.nome, logoUrl: instalacao.logoUrl },
+    marcaDaOrganizacao: { name: organizacao.nome, logoUrl: organizacao.logoUrl },
+  });
 }

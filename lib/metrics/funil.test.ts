@@ -265,6 +265,32 @@ describe("ganho × perda por origem (#1750)", () => {
     ]);
   });
 
+  it("o cartão de saída de uma troca de funil não conta como perdido; a perda comum e a sem motivo contam", () => {
+    const perdido = (id: string, extra: Partial<LeadDaJanela>) =>
+      lead({ id, status: "lost", source: "site", closed_at: "2026-09-12T00:00:00.000Z", ...extra });
+    const linhas = calcularOrigem(
+      [
+        perdido("saida", { saiu_por_troca: true }),
+        perdido("preco", {}),
+        perdido("sem-motivo", { saiu_por_troca: false }),
+      ],
+      JANELA,
+    );
+    expect(linhas.map((l) => ({ status: l.status, quantidade: l.quantidade }))).toEqual([
+      { status: "lost", quantidade: 2 },
+    ]);
+    // Só o cartão de saída na janela: a origem fica sem linha, não com uma perda inventada.
+    expect(calcularOrigem([perdido("saida", { saiu_por_troca: true })], JANELA)).toEqual([]);
+  });
+
+  it("só o cartão de saída de uma troca na janela: sem passagem é 'sem dado'; com passagem, não", () => {
+    const saida = lead({ id: "o1", status: "lost", closed_at: "2026-09-12T00:00:00.000Z", saiu_por_troca: true });
+    const montar = (atividades: AtividadeDeEtapa[]) =>
+      montarRelatorioDeFunil({ janela: JANELA, etapas: ETAPAS, funis: FUNIS, leads: [saida], atividades });
+    expect(montar([]).vazio?.motivo).toMatch(/sem dado/);
+    expect(montar([passagem("o1", "A", "B", "2026-09-11T10:00:00.000Z")]).vazio).toBeNull();
+  });
+
   it("origem vazia vira rótulo honesto, não linha some", () => {
     const linhas = calcularOrigem(
       [lead({ id: "g1", status: "won", source: "   ", closed_at: "2026-09-12T00:00:00.000Z" })],
@@ -296,6 +322,22 @@ describe("reconstrução das passagens (#1750)", () => {
     expect(conversao.amostra).toBe(3);
   });
 
+  it("reabertura sem o fecho gravado: a etapa atual não vira a de nascimento", () => {
+    const conversao = calcularConversao(
+      [
+        { lead_id: "l1", de: null, para: "B", quando: "2026-09-12T10:00:00.000Z" },
+        passagem("l1", "B", "C", "2026-09-20T10:00:00.000Z"),
+      ],
+      [lead({ id: "l1", stage_id: "C" })],
+      ETAPAS,
+      JANELA,
+    );
+    const b = conversao.etapas.find((l) => l.etapa.id === "B");
+    const c = conversao.etapas.find((l) => l.etapa.id === "C");
+    expect(b).toMatchObject({ entraram: 1, passaram: 1, desvios: 0 });
+    expect(c).toMatchObject({ entraram: 1, desvios: 0 });
+  });
+
   it("ordem das atividades no banco não muda a sequência", () => {
     const conversao = calcularConversao(
       [
@@ -312,5 +354,73 @@ describe("reconstrução das passagens (#1750)", () => {
     // B→C só conta se o lead chegou a B DEPOIS de sair de A.
     expect(b?.entraram).toBe(1);
     expect(b?.passaram).toBe(1);
+  });
+});
+
+describe("#4191 — negócio NÃO comercial fora da conta comercial", () => {
+  const CLASSIFICADO = "2026-09-20T12:00:00.000Z";
+
+  it("não entra na conversão, nem como criado na janela, nem pela passagem de etapa", () => {
+    const relatorio = montarRelatorioDeFunil({
+      janela: JANELA,
+      etapas: ETAPAS,
+      funis: FUNIS,
+      leads: [
+        lead({ id: "comercial" }),
+        lead({ id: "golpe", nao_comercial_em: CLASSIFICADO }),
+      ],
+      // A passagem do negócio não comercial aconteceu quando ele ainda era
+      // comercial: mesmo assim não pode continuar medindo conversão depois da
+      // classificação.
+      atividades: [
+        passagem("comercial", "A", "B", "2026-09-12T12:00:00.000Z"),
+        passagem("golpe", "A", "B", "2026-09-12T12:00:00.000Z"),
+      ],
+    });
+
+    const a = linha(relatorio, "A");
+    expect(a.entraram).toBe(1);
+    expect(a.passaram).toBe(1);
+    expect(a.taxa).toBe(1);
+    expect(relatorio.conversao.amostra).toBe(2);
+    expect(JSON.stringify(relatorio.conversao.etapas)).not.toContain("golpe");
+  });
+
+  it("não aparece na matriz de origem e o relatório DIZ que os classificados ficam fora", () => {
+    const relatorio = montarRelatorioDeFunil({
+      janela: JANELA,
+      etapas: ETAPAS,
+      funis: FUNIS,
+      leads: [
+        lead({ id: "comercial", status: "won", closed_at: "2026-09-15T12:00:00.000Z" }),
+        lead({ id: "golpe", nao_comercial_em: CLASSIFICADO }),
+      ],
+      atividades: [],
+    });
+
+    const abertos = relatorio.origem.linhas.filter((l) => l.status === "open");
+    expect(abertos).toHaveLength(0);
+    expect(relatorio.base).toContain("NÃO comerciais ficam fora");
+    // E não inventa perda: o classificado não vira `lost` em lugar nenhum.
+    expect(relatorio.origem.linhas.some((l) => l.status === "lost")).toBe(false);
+  });
+
+  it("a classificação NÃO muda a mediana de dias dos ganhos já apurados", () => {
+    const ganho = lead({
+      id: "ganho",
+      status: "won",
+      closed_at: "2026-09-15T12:00:00.000Z",
+    });
+    const antes = calcularDiasAteFechar([ganho], JANELA, FUNIS);
+    const depois = montarRelatorioDeFunil({
+      janela: JANELA,
+      etapas: ETAPAS,
+      funis: FUNIS,
+      // O MESMO ganho, agora ao lado de um negócio classificado: nada nele muda.
+      leads: [ganho, lead({ id: "golpe", nao_comercial_em: CLASSIFICADO })],
+      atividades: [],
+    }).dias_ate_fechar;
+    expect(depois.mediana).toBe(antes.mediana);
+    expect(depois.amostra).toBe(antes.amostra);
   });
 });

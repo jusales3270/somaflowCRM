@@ -51,10 +51,10 @@ const credencial = z.string().trim().min(8).max(500);
 export const b2bInputSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("configure_credential"),
-    provider: z.enum(["cnpja", "treg"]),
+    provider: z.enum(["cnpja", "treg", "serper"]),
     api_key: credencial,
   }),
-  z.object({ action: z.literal("test_credential"), provider: z.enum(["cnpja", "treg"]) }),
+  z.object({ action: z.literal("test_credential"), provider: z.enum(["cnpja", "treg", "serper"]) }),
   z.object({ action: z.literal("suggest_cnae"), descricao: z.string().trim().min(3).max(500) }),
   z.object({
     action: z.literal("search"),
@@ -69,10 +69,10 @@ export const b2bInputSchema = z.discriminatedUnion("action", [
     selected: z.boolean(),
     company_ids: z.array(z.string().uuid()).min(1).max(1000),
   }),
-  /** R$ por crédito da CNPJá (o plano de quem assina); `null` volta ao padrão. */
+  /** R$ por crédito da CNPJá ou da Serper (o plano de quem assina); `null` volta ao padrão. */
   z.object({
     action: z.literal("set_price"),
-    provider: z.literal("cnpja"),
+    provider: z.enum(["cnpja", "serper"]),
     preco_unidade_brl: z.number().min(0).max(10).nullable(),
   }),
   /** Nota de aderência pelo Jev para as empresas ainda sem nota da busca. */
@@ -89,9 +89,43 @@ export const b2bInputSchema = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("enrich_step"), run_id: z.string().uuid() }),
   z.object({ action: z.literal("enrich_cancel"), run_id: z.string().uuid() }),
+  /** Leva as empresas marcadas para um funil do CRM; com `conferir`, só diz quem entra e quem fica de fora. */
+  z.object({
+    action: z.literal("to_funnel"),
+    id: z.string().uuid(),
+    conferir: z.boolean().default(false),
+    pipeline_id: z.string().uuid().optional(),
+  }),
+  /** Sinais de compra na web para um lote das empresas marcadas (1 crédito da Serper por empresa). */
+  z.object({ action: z.literal("find_signals"), id: z.string().uuid() }),
+  z.object({ action: z.literal("signal_remove"), signal_id: z.string().uuid() }),
   /** Remove o decisor e não o busca de novo (supressão). */
   z.object({ action: z.literal("contact_remove"), contact_id: z.string().uuid() }),
 ]);
+
+/** Por que uma empresa marcada não vira negócio, com a frase da tela (chave de `t()`). */
+export const TEXTO_FORA_DO_FUNIL = {
+  nao_contatar: "Pediu para não ser contatada",
+  ja_no_funil: "Já está no funil",
+  ja_e_contato: "O telefone ou e-mail já é de um contato do CRM",
+  repetido: "Telefone ou e-mail repetido nesta lista",
+  sem_contato: "Sem telefone e sem e-mail",
+} as const;
+export type MotivoForaDoFunil = keyof typeof TEXTO_FORA_DO_FUNIL;
+
+/** A CNPJá entrega no máximo 100 por página, e o tamanho da primeira vale para as seguintes. */
+export const POR_PAGINA = 100;
+
+/** O tamanho de página que chega ao pedido com a menor sobra: 150 empresas são duas páginas de 75. */
+export function tamanhoDaPagina(maxResultados: number): number {
+  return Math.ceil(maxResultados / Math.ceil(maxResultados / POR_PAGINA));
+}
+
+/** Créditos que a busca custa: cada página cobra 1 a cada 10 empresas, com a fração para cima. */
+export function creditosEstimados(maxResultados: number): number {
+  const tamanho = tamanhoDaPagina(maxResultados);
+  return Math.ceil(maxResultados / tamanho) * Math.ceil(tamanho / 10);
+}
 
 export type B2bInput = z.infer<typeof b2bInputSchema>;
 

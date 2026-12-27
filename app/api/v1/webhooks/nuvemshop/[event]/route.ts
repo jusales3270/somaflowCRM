@@ -14,11 +14,16 @@
  */
 
 import type { NextRequest, NextResponse } from "next/server";
+import { lerCorpoComTeto, TETO_DO_AVISO } from "@/lib/api/corpo-com-teto";
 import { fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { slugToEvent } from "@/lib/nuvemshop/config";
 import { verifyHmac } from "@/lib/nuvemshop/oauth";
+import {
+  lojaEmMaisDeUmaEmpresa,
+  recusarLojaEmMaisDeUmaEmpresa,
+} from "@/lib/nuvemshop/loja-em-varias-empresas";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -31,7 +36,9 @@ interface NuvemshopPayload {
   store_id?: number | string;
   event?: string;
   id?: number | string;
-  // Per-event extras (order id, product id, etc) — opaque here.
+  // É o corpo INTEIRO do webhook: a Nuvemshop manda só `store_id`, `event` e o `id`
+  // do recurso (pedido, produto, cliente). O pedido em si NÃO vem — quem consome
+  // `nuvemshop.order_*` busca na API da loja a partir do `id` (ver #5435/#5439).
 }
 
 function externalIdFor(event: string, body: NuvemshopPayload): string {
@@ -47,7 +54,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     return fail("not_found", `unknown nuvemshop event slug: ${slug}`, 404);
   }
 
-  const rawBody = await req.text();
+  const lido = await lerCorpoComTeto(req, TETO_DO_AVISO, {});
+  if (!lido.ok) return lido.response;
+  const rawBody = await lido.corpo.text();
   let body: NuvemshopPayload;
   try {
     body = JSON.parse(rawBody) as NuvemshopPayload;
@@ -70,6 +79,14 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     .eq("store_metadata->>store_id", storeId)
     .maybeSingle();
 
+  if (lojaEmMaisDeUmaEmpresa(lookupErr)) {
+    return recusarLojaEmMaisDeUmaEmpresa(
+      rawBody,
+      req.headers.get("x-linkedstore-hmac-sha256"),
+      storeId,
+      event,
+    );
+  }
   if (lookupErr || !integration) {
     // No tenant matches — could be a stale subscription or test ping. We
     // intentionally return 200 so Nuvemshop stops retrying, but log silently.
@@ -105,8 +122,9 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
 
   const externalId = externalIdFor(event, body);
 
-  // Idempotent log insert. webhook_events_log doesn't have a unique constraint
-  // on (provider, external_id) yet, so we manually check for an existing row.
+  // Idempotent log insert. The manual pre-check avoids relying on the insert
+  // failing; the partial unique index `uniq_webhook_events_log_nuvemshop`
+  // (migration 9763) is what guards the race between simultaneous deliveries.
   const { data: existing } = await admin
     .from("webhook_events_log")
     .select("id")
@@ -143,18 +161,52 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
   });
 
   if (insertErr) {
+    // 23505 = corrida entre duas entregas simultâneas: o índice parcial cravou
+    // a primeira e esta é a duplicata — ack, não 500 (o Nuvemshop reentregaria
+    // por mais 48h).
+    if ((insertErr as { code?: string }).code === "23505") {
+      return ok({ accepted: true, idempotent: true });
+    }
     // Don't block on log insert failures — still emit the event.
     console.error("[nuvemshop.webhook] webhook_events_log insert failed", insertErr.message);
   }
 
+  // ── O CATÁLOGO NUNCA CHEGAVA AO ACERVO ────────────────────────────────────
+  //
+  // Dois desencontros no mesmo caminho, e cada um sozinho já bastava para o
+  // material do agente ficar vazio para sempre:
+  //
+  //  1. NOME. Produto virava `nuvemshop.product_created|updated|deleted` pelo
+  //     mapeamento genérico, e o indexador (`workers/rag-indexer.handler.ts`)
+  //     escuta `nuvemshop.product_synced` — um nome que NINGUÉM emitia. Os
+  //     três nomes de produto também não tinham consumidor nenhum.
+  //  2. CAMPO. `fonteDoEvento` lê `payload.product_id`, e o corpo cru da
+  //     plataforma traz `id`. Mesmo com o nome certo, o evento morreria em
+  //     `evento_sem_product_id`.
+  //
+  // Medido numa instalação real: integração `healthy`, 8 webhooks
+  // assinados, 879 produtos na loja e ZERO no acervo. O modo de falha é mudo —
+  // conexão saudável, auditoria limpa, acervo vazio.
+  //
+  // O nome do evento de produto passa a ser o que o indexador escuta, e o
+  // payload ganha `product_id` normalizado SEM perder o corpo original.
+  const ehProduto = event.startsWith("product/");
   // event_type for event_log must match `^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$`.
   // Map e.g. "order/created" -> "nuvemshop.order_created".
-  const eventLogType = `nuvemshop.${event.replace("/", "_")}`;
+  const eventLogType = ehProduto
+    ? "nuvemshop.product_synced"
+    : `nuvemshop.${event.replace("/", "_")}`;
   const { error: emitErr } = await admin.rpc("emit_event", {
     p_event_type: eventLogType,
     p_entity_kind: "nuvemshop_webhook",
     p_entity_id: null,
-    p_payload: body as unknown as Record<string, unknown>,
+    p_payload: ehProduto
+      ? ({
+          ...(body as unknown as Record<string, unknown>),
+          product_id: String((body as { id?: unknown }).id ?? ""),
+          acao: event.slice("product/".length),
+        } as Record<string, unknown>)
+      : (body as unknown as Record<string, unknown>),
     p_metadata: { external_id: externalId, store_id: storeId },
     p_organization_id: integration.organization_id,
   });
@@ -166,8 +218,10 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<NextRespons
     action: "nuvemshop.webhook_received",
     organizationId: integration.organization_id,
     resourceType: "nuvemshop_webhook",
-    resourceId: externalId,
-    metadata: { event, store_id: storeId },
+    // `resource_id` é uuid; o id externo (`product/created:<loja>:<produto>`)
+    // ali fazia o INSERT falhar em todo aviso e a entrada nunca existia.
+    resourceId: null,
+    metadata: { event, store_id: storeId, external_id: externalId },
   });
 
   return ok({ accepted: true });

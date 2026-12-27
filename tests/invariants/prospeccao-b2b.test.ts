@@ -80,6 +80,7 @@ describe("prospecção B2B — acesso só pela service role", () => {
   it.each([
     "public.fn_expurgar_prospeccao_b2b_vencida(int, int)",
     "public.fn_expurgar_contatos_b2b_vencidos(int, int)",
+    "public.fn_expurgar_decisores_no_crm(int, int)",
     "public.fn_custo_dos_provedores(uuid, timestamptz, timestamptz)",
   ])("%s não é alcançável por anon nem authenticated", (assinatura) => {
     expect(lastLine(sql(`select has_function_privilege('anon', '${assinatura}', 'execute');`))).toBe("f");
@@ -204,5 +205,46 @@ describe("prospecção B2B completa (9003) — decisores, custo e expurgo", () =
     expect(Number(cnpja.custo_brl_cents)).toBe(8);
     expect(Number(cnpja.unidades)).toBe(5);
     expect(Number(r.total_brl_cents)).toBe(1108);
+  });
+});
+
+describe("o decisor levado para o CRM continua com prazo (9004)", () => {
+  const id = (n: number) => `90040000-5555-4000-8000-00000000000${n}`;
+  const nomes = ["Vencido Calado", "Vencido Com Reuniao", "Vencido Bloqueado", "Ainda Valido", "Empresa Sem Prazo"];
+
+  beforeEach(() => {
+    const vencida = `jsonb_build_object('retencao_ate', to_char(now() - interval '1 day', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`;
+    const valida = `jsonb_build_object('retencao_ate', to_char(now() + interval '90 days', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))`;
+    sql(`
+      delete from crm_leads where organization_id = '${ORG_A}';
+      delete from contacts where organization_id = '${ORG_A}';
+      delete from lgpd_marcas_de_apagamento where organization_id = '${ORG_A}';
+      insert into contacts (id, organization_id, name, display_name, phone_number, source, source_metadata, is_blocked) values
+        ('${id(1)}', '${ORG_A}', '${nomes[0]}', '${nomes[0]}', '+5519991110001', 'prospeccao_b2b', ${vencida}, false),
+        ('${id(2)}', '${ORG_A}', '${nomes[1]}', '${nomes[1]}', '+5519991110002', 'prospeccao_b2b', ${vencida}, false),
+        ('${id(3)}', '${ORG_A}', '${nomes[2]}', '${nomes[2]}', '+5519991110003', 'prospeccao_b2b', ${vencida}, true),
+        ('${id(4)}', '${ORG_A}', '${nomes[3]}', '${nomes[3]}', '+5519991110004', 'prospeccao_b2b', ${valida}, false),
+        ('${id(5)}', '${ORG_A}', '${nomes[4]}', '${nomes[4]}', '+5519991110005', 'prospeccao_b2b', '{}'::jsonb, false);
+      insert into crm_pipelines (id, organization_id, name, slug) values ('${id(6)}', '${ORG_A}', 'Funil 9004', 'funil-9004') on conflict (id) do nothing;
+      insert into crm_stages (id, organization_id, pipeline_id, name, slug, position) values ('${id(7)}', '${ORG_A}', '${id(6)}', 'Na fila', 'na-fila', 1000) on conflict (id) do nothing;
+      insert into crm_leads (id, organization_id, pipeline_id, stage_id, contact_id, title) values ('${id(8)}', '${ORG_A}', '${id(6)}', '${id(7)}', '${id(2)}', 'Metal LTDA');
+      insert into crm_lead_activities (organization_id, lead_id, type, source_module, payload) values ('${ORG_A}', '${id(8)}', 'cold_call_result', 'crm', '{"resultado":"reuniao"}'::jsonb);
+    `);
+  });
+
+  it("anonimiza só quem venceu e nunca respondeu; o resto fica", () => {
+    expect(conta(`select public.fn_expurgar_decisores_no_crm(1, 200);`)).toBeGreaterThanOrEqual(1);
+    const anonimos = lastLine(sql(`select string_agg(right(id::text, 1), ',' order by id) from contacts where organization_id = '${ORG_A}' and is_anonymized;`));
+    expect(anonimos).toBe("1");
+    expect(conta(`select count(*) from contacts where id = '${id(1)}' and (phone_number is not null or name = '${nomes[0]}');`)).toBe(0);
+  });
+
+  it("prazo vencido não é pedido do titular: o telefone não fica marcado como apagado a pedido", () => {
+    // O pedido de verdade, de outra pessoa, tem de sobreviver à passada.
+    sql(`select public.fn_lgpd_cascade_redact_contact('${ORG_A}', '${id(3)}', null);`);
+    sql(`select public.fn_expurgar_decisores_no_crm(1, 200);`);
+    const apagado = (tel: string) => lastLine(sql(`select public.fn_titular_apagado_a_pedido('${ORG_A}', '${tel}', null);`));
+    expect(apagado("+5519991110001")).toMatch(/^f/);
+    expect(apagado("+5519991110003")).toMatch(/^t/);
   });
 });

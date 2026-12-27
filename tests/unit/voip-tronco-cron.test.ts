@@ -26,7 +26,7 @@ vi.mock("@/lib/voip/tronco-no-asterisk", async (original) => ({
     return { ok: true };
   }),
 }));
-vi.mock("@/lib/voip/tronco-da-organizacao", () => ({
+vi.mock("@/lib/voip/sincronizar-tronco", () => ({
   lerTronco: vi.fn(async (_admin: unknown, orgId: string) => ({
     ativo: true,
     dados: { orgId, host: "h", port: 5060, username: "u", password: "p", fromDomain: null },

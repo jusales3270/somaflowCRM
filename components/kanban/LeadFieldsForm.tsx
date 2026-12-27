@@ -2,22 +2,21 @@
 
 import { useActiveOrg } from "@/hooks/auth/AuthProvider";
 import { useT } from "@/hooks/i18n/useT";
-import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { toast } from "sonner";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useEditLead } from "@/hooks/kanban/useUpdateLead";
 import type { Lead } from "@/lib/types/leads";
-import { updateLeadSchema, type UpdateLeadInput } from "@/lib/schemas/leads";
-import { MOEDA_PADRAO, parseReaisToCents, simboloDaMoeda } from "@/lib/money";
+import { MOEDA_PADRAO, simboloDaMoeda } from "@/lib/money";
+import { useVendasDoNegocio } from "@/hooks/vendas/useVendasRegistradas";
 import { soChavesAlteradas } from "@/lib/leads/custom-fields-so-diff";
 import { CustomFieldsEditor, type CustomFieldDef } from "@/components/contacts/CustomFieldsEditor";
 import { ContactTagsEditor } from "@/components/inbox/ContactTagsEditor";
+import { useDealFieldsForm, type DealFormValues } from "./useDealFieldsForm";
 import { EcoDoValor } from "./EcoDoValor";
+import type { CampoConfirmadoDoDocumento } from "./RevisaoDoDocumento";
 
 /**
  * As etiquetas do negócio SAÍRAM deste formulário (#2979): quem as edita é o
@@ -26,11 +25,8 @@ import { EcoDoValor } from "./EcoDoValor";
  * carregada na abertura do dossiê e DESFARIA em silêncio a etiqueta que a
  * pessoa acabou de criar no editor.
  */
-interface FormShape {
-  title: string;
-  description: string;
-  valueReais: string;
-  expected_close_date: string;
+export interface ControleDosCamposDoNegocio {
+  confirmarCampo: (confirmado: CampoConfirmadoDoDocumento) => void;
 }
 
 interface Props {
@@ -41,11 +37,15 @@ interface Props {
   onSaved?: () => void;
   /** O dossiê não tem "cancelar"; o diálogo tem. */
   onCancel?: () => void;
-}
-
-function centsToReais(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return "";
-  return (cents / 100).toFixed(2).replace(".", ",");
+  /** Confirmação externa do próprio card: preserva os outros campos em edição. */
+  controle?: Ref<ControleDosCamposDoNegocio>;
+  /**
+   * A DESCRIÇÃO ALTA (#4151): na página inteira do negócio ela é o campo que se
+   * lê e se reescreve, e três linhas davam uma janela de 3,5 linhas de texto
+   * para o único campo longo do formulário. Na gaveta de 28rem o padrão continua
+   * sendo o de sempre — não é a mesma régua de espaço.
+   */
+  descricaoAlta?: boolean;
 }
 
 /**
@@ -57,13 +57,19 @@ function centsToReais(cents: number | null | undefined): string {
  * registro justamente de quem o produziu — a funcionalidade que prova "sua ação
  * fica registrada" provaria isso para todo mundo menos para o autor.
  */
-export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCancel }: Props) {
+export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCancel, controle, descricaoAlta = false }: Props) {
   const t = useT();
   const org = useActiveOrg();
   // A moeda do negócio JÁ GRAVADO vence: trocar a moeda da empresa não
   // reescreve o que nasceu antes, e o cartão e o dossiê mostram a persistida.
   const moedaDoValor = lead.currency ?? org?.currency ?? MOEDA_PADRAO;
-  const edit = useEditLead(pipelineId);
+  // Com venda registrada, o Valor É a soma das vendas (o banco grava em
+  // `value_cents`, migration 9450) e a soma aparece no bloco Vendas do negócio.
+  // Sem venda, o campo daqui é a ESTIMATIVA ("Valor previsto", doc 413 B): ela
+  // alimenta a previsão do funil, as metas e o Faturamento. O critério é o do
+  // `EditLeadDialog`: a lista OU a coluna do negócio.
+  const { data: vendas } = useVendasDoNegocio(lead.id);
+  const valorPelasVendas = (Array.isArray(vendas) && vendas.length > 0) || lead.valor_pelas_vendas === true;
   const [customFields, setCustomFields] = useState<Record<string, unknown>>(lead.custom_fields ?? {});
   // A RÉGUA do diff (issue #2132): o valor carregado ao abrir. Só o que a
   // pessoa mudar daqui vai viajar — devolver o objeto inteiro sobrescrevia o
@@ -72,68 +78,34 @@ export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCa
     lead.custom_fields ?? {},
   );
 
-  const form = useForm<FormShape>({
-    defaultValues: {
-      title: lead.title,
-      description: lead.description ?? "",
-      valueReais: centsToReais(lead.value_cents),
-      expected_close_date: lead.expected_close_date ?? "",
-    },
-  });
+  const { form, save, isPending } = useDealFieldsForm(lead, pipelineId, moedaDoValor, valorPelasVendas);
 
   useEffect(() => {
-    form.reset({
-      title: lead.title,
-      description: lead.description ?? "",
-      valueReais: centsToReais(lead.value_cents),
-      expected_close_date: lead.expected_close_date ?? "",
-    });
     setCustomFields(lead.custom_fields ?? {});
     setCamposCarregados(lead.custom_fields ?? {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lead.id]);
 
-  async function onSubmit(values: FormShape) {
-    const reais = values.valueReais.trim();
-    let valueCents: number | null = null;
-    if (reais.length > 0) {
-      valueCents = parseReaisToCents(reais);
-      if (valueCents === null) {
-        form.setError("valueReais", { message: t("Valor inválido") });
-        return;
-      }
-    }
+  useImperativeHandle(controle, () => ({
+    confirmarCampo(confirmacao) {
+      // A confirmação pode terminar depois de a pessoa abrir outro card.
+      if (confirmacao.leadId !== lead.id) return;
+      const { campo, valor } = confirmacao;
+      // O evento já gravou este valor: atualiza o campo e a régua do diff,
+      // preservando os outros rascunhos. Não remonta o formulário (#2132).
+      setCustomFields((atuais) => ({ ...atuais, [campo]: valor }));
+      setCamposCarregados((atuais) => ({ ...atuais, [campo]: valor }));
+    },
+  }), [lead.id]);
 
-    const patch: Record<string, unknown> = {
-      title: values.title.trim(),
-      description: values.description.trim() ? values.description.trim() : null,
-      value_cents: valueCents,
-      expected_close_date: values.expected_close_date || null,
-      // Só o que a pessoa alterou (issue #2132) — o merge continua do servidor.
-      ...(fieldDefs.length > 0
-        ? { custom_fields: soChavesAlteradas(camposCarregados, customFields) }
-        : {}),
-    };
-
-    const parsed = updateLeadSchema.safeParse(patch);
-    if (!parsed.success) {
-      const first = parsed.error.issues[0];
-      toast.error(first?.message ?? t("Dados inválidos"));
-      return;
-    }
-
-    try {
-      await edit.mutateAsync({
-        leadId: lead.id,
-        patch: parsed.data as UpdateLeadInput,
-      });
-      // O que acabou de gravar vira a nova régua: o segundo salvamento não
-      // reenvia o primeiro, e uma limpeza alheia no intervalo não é atropelada.
+  async function onSubmit(values: DealFormValues) {
+    const result = await save(values, fieldDefs.length > 0
+      ? { custom_fields: soChavesAlteradas(camposCarregados, customFields) }
+      : {});
+    if (result) {
+      // Keep the custom field baseline at the submitted values, not newer drafts.
       setCamposCarregados({ ...customFields });
-      toast.success(t("Lead atualizado"));
       onSaved?.();
-    } catch {
-      // toast already shown
     }
   }
 
@@ -150,27 +122,26 @@ export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCa
 
         <div className="space-y-2">
           <Label htmlFor="description">{t("Descrição")}</Label>
-          <Textarea id="description" rows={3} {...form.register("description")} />
+          <Textarea id="description" rows={descricaoAlta ? 10 : 3} {...form.register("description")} />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-2">
-            {/* O rótulo segue a moeda do NEGÓCIO (a organização é a reserva):
-                  `R$` em duro mentia para quem opera em euro. */}
-            <Label htmlFor="valueReais">{t("Valor")} ({simboloDaMoeda(moedaDoValor)})</Label>
-            <Input
-              id="valueReais"
-              inputMode="decimal"
-              placeholder="0,00"
-              {...form.register("valueReais")}
-            />
-            <EcoDoValor control={form.control} moeda={moedaDoValor} />
-            {form.formState.errors.valueReais && (
-              <p className="text-xs text-error-fg">
-                {t(form.formState.errors.valueReais.message ?? "")}
-              </p>
-            )}
-          </div>
+          {/* Com venda, o campo some: o valor é a soma, no bloco Vendas, e o
+              "Registrar venda" de lá é a única porta de "quanto vendeu" (#5124). */}
+          {!valorPelasVendas && (
+            <div className="space-y-2">
+              {/* O rótulo segue a moeda do NEGÓCIO (a organização é a reserva):
+                    `R$` em duro mentia para quem opera em euro. */}
+              <Label htmlFor="valueReais">{t("Valor previsto")} ({simboloDaMoeda(moedaDoValor)})</Label>
+              <Input id="valueReais" inputMode="decimal" placeholder="0,00" {...form.register("valueReais")} />
+              <EcoDoValor control={form.control} moeda={moedaDoValor} />
+              {form.formState.errors.valueReais && (
+                <p className="text-xs text-error-fg">
+                  {t(form.formState.errors.valueReais.message ?? "")}
+                </p>
+              )}
+            </div>
+          )}
           <div className="space-y-2">
             <Label htmlFor="expected_close_date">{t("Fechamento previsto")}</Label>
             <Input
@@ -178,6 +149,48 @@ export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCa
               type="date"
               {...form.register("expected_close_date")}
             />
+          </div>
+        </div>
+
+        {/* A MENSALIDADE (fatia 1 da #3602) no dossiê: o mesmo par de campos do
+            diálogo do funil, com a mesma leitura — quem edita o negócio da
+            conversa não deveria precisar abrir o quadro para corrigir o
+            contrato. */}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-2">
+            <Label htmlFor="valorRecorrenteReais">
+              {t("Valor recorrente (mensal)")} ({simboloDaMoeda(moedaDoValor)})
+            </Label>
+            <Input
+              id="valorRecorrenteReais"
+              inputMode="decimal"
+              placeholder="0,00"
+              {...form.register("valorRecorrenteReais")}
+            />
+            <EcoDoValor
+              control={form.control}
+              moeda={moedaDoValor}
+              campo="valorRecorrenteReais"
+            />
+            {form.formState.errors.valorRecorrenteReais && (
+              <p className="text-xs text-error-fg">
+                {form.formState.errors.valorRecorrenteReais.message}
+              </p>
+            )}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="recorrenciaMeses">{t("Duração (meses)")}</Label>
+            <Input
+              id="recorrenciaMeses"
+              inputMode="numeric"
+              placeholder={t("sem prazo")}
+              {...form.register("recorrenciaMeses")}
+            />
+            {form.formState.errors.recorrenciaMeses && (
+              <p className="text-xs text-error-fg">
+                {form.formState.errors.recorrenciaMeses.message}
+              </p>
+            )}
           </div>
         </div>
 
@@ -204,18 +217,19 @@ export function LeadFieldsForm({ lead, pipelineId, fieldDefs = [], onSaved, onCa
               value={customFields}
               onChange={setCustomFields}
               mode="lead"
+              leadId={lead.id}
             />
           </div>
         )}
 
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <Button type="button" variant="ghost" onClick={onCancel} disabled={edit.isPending}>
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={isPending}>
             {t("Cancelar")}
           </Button>
         )}
-        <Button type="submit" disabled={edit.isPending}>
-          {edit.isPending ? t("Salvando…") : t("Salvar")}
+        <Button type="submit" disabled={isPending}>
+          {isPending ? t("Salvando…") : t("Salvar")}
         </Button>
       </div>
     </form>

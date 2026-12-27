@@ -3,11 +3,10 @@ import net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { configDaAmiDoAmbiente, lerRegistros, registrosDaResposta, USUARIO_AMI } from "@/lib/voip/ami";
-import { estadoDoTronco, type SinaisDoTronco } from "@/lib/voip/tronco-da-organizacao";
+import { estadoDoTronco, type SinaisDoTronco } from "@/lib/voip/sincronizar-tronco";
 import {
   aplicarTronco,
   configDaAriDoAmbiente,
-  discagemDoEndpoint,
   nomesDoTronco,
   objetosDoTronco,
   removerTronco,
@@ -25,7 +24,7 @@ const DADOS: DadosDoTronco = {
 };
 const CFG = { url: "http://asterisk:8088", usuario: "voice-agent-user", senha: "ari" };
 
-describe("nomes e discagem", () => {
+describe("nomes", () => {
   it("os cinco objetos derivam da organização, e o endpoint é o que a tela já gravava", () => {
     expect(nomesDoTronco(ORG)).toEqual({
       endpoint: `org-${ORG}-trunk-endpoint`,
@@ -34,14 +33,6 @@ describe("nomes e discagem", () => {
       identify: `org-${ORG}-trunk-identify`,
       registration: `org-${ORG}-trunk-reg`,
     });
-  });
-
-  it("a discagem ganha o PJSIP/ que o originate exige — e o do env passa intacto", () => {
-    // O defeito: a tela grava só o nome, o originateCall faz split("/") e
-    // montava "org-…-endpoint/<número>@undefined".
-    expect(discagemDoEndpoint(`org-${ORG}-trunk-endpoint`)).toBe(`PJSIP/org-${ORG}-trunk-endpoint`);
-    expect(discagemDoEndpoint("PJSIP/trunk-endpoint")).toBe("PJSIP/trunk-endpoint");
-    expect(discagemDoEndpoint("  org-x-trunk-endpoint ")).toBe("PJSIP/org-x-trunk-endpoint");
   });
 });
 

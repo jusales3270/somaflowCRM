@@ -3,7 +3,9 @@
 import { useTransition } from "react";
 import { toast } from "sonner";
 import { useT } from "@/hooks/i18n/useT";
+import { irAoDesafioDeMfa } from "@/lib/auth/ir-ao-desafio-de-mfa";
 
+import { OnboardingActions } from "../_components/OnboardingActions";
 import { Button } from "@/components/ui/button";
 import { connectNuvemshop } from "@/app/actions/integrations/connectNuvemshop";
 import {
@@ -22,13 +24,34 @@ export function ConnectNuvemshopClient() {
   const marca = useMarcaDaInstalacao();
 
   return (
-    <div className="space-y-4 rounded-lg border bg-background p-6">
+    <div className="space-y-6">
+    <div className="space-y-4 rounded-lg border bg-surface p-6">
       <p className="text-sm">
         {t("Ao clicar em")} <strong>{t("Conectar")}</strong> {t("você será redirecionado para autorizar o")}{" "}
         {marca.name} {t("na sua conta Nuvemshop.")}
       </p>
+    </div>
 
-      <div className="flex flex-wrap gap-2">
+      <OnboardingActions
+        secondary={
+          <Button
+          type="button"
+          variant="ghost"
+          disabled={pending}
+          onClick={() => startTransition(() => void skipNuvemshop())}
+        >
+          {t("Pular por enquanto")}
+        </Button>
+        }
+      >
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={() => startTransition(() => void markNuvemshopConfigured())}
+        >
+          {t("Já conectei")}
+        </Button>
         <Button
           type="button"
           disabled={pending}
@@ -36,7 +59,9 @@ export function ConnectNuvemshopClient() {
             startTransition(async () => {
               const res = await connectNuvemshop();
               if (res && !res.ok) {
-                if (res.error === "not_configured") {
+                if (res.error === "mfa_required") {
+                  irAoDesafioDeMfa();
+                } else if (res.error === "not_configured") {
                   toast.message(t("Nuvemshop ainda não configurado neste ambiente."), {
                     description: t("Pule por enquanto e configure depois em Integrações."),
                   });
@@ -49,23 +74,7 @@ export function ConnectNuvemshopClient() {
         >
           {t("Conectar")}
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => startTransition(() => void markNuvemshopConfigured())}
-        >
-          {t("Já conectei")}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={pending}
-          onClick={() => startTransition(() => void skipNuvemshop())}
-        >
-          {t("Pular por enquanto")}
-        </Button>
-      </div>
+      </OnboardingActions>
     </div>
   );
 }

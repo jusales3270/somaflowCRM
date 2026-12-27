@@ -2,7 +2,7 @@
 
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useTransition, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { useT } from "@/hooks/i18n/useT";
@@ -13,11 +13,12 @@ import { Label } from "@/components/ui/label";
 import { safeNext } from "@/lib/auth/safe-next";
 import { signInWithPassword } from "@/app/actions/auth/signInWithPassword";
 import { Eye, EyeSlash } from "@/lib/ui/icons";
+import { AvisoSemResposta, useEnvioComTeto } from "@/components/auth/teto-da-espera";
 
-export function LoginForm({ next }: { next?: string }) {
+export function LoginForm({ next, email }: { next?: string; email?: string }) {
   const t = useT();
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
+  const { pendente: isPending, semResposta, enviar } = useEnvioComTeto();
   const [serverError, setServerError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -29,15 +30,14 @@ export function LoginForm({ next }: { next?: string }) {
     formState: { errors },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { email: email ?? "", password: "" },
   });
 
   const onSubmit = (values: LoginInput) => {
     setServerError(null);
-    startTransition(async () => {
-      // Server Action redirects on success — no return value reaches here.
-      // On failure, an error discriminator is returned and rendered inline.
-      const res = await signInWithPassword(values, targetPath);
+    // Server Action redirects on success — no return value reaches here.
+    // On failure, an error discriminator is returned and rendered inline.
+    void enviar(() => signInWithPassword(values, targetPath), (res) => {
       if (!res) {
         // Should be unreachable (redirect throws), but guard anyway.
         router.replace(targetPath);
@@ -83,13 +83,14 @@ export function LoginForm({ next }: { next?: string }) {
           autoComplete="email"
           autoFocus
           aria-invalid={errors.email ? true : undefined}
+          aria-describedby={errors.email ? "email-error" : undefined}
           {...register("email")}
         />
         {errors.email && (
-          <p className="text-xs text-destructive">{t(errors.email.message ?? "")}</p>
+          <p id="email-error" className="text-xs text-destructive">{t(errors.email.message ?? "")}</p>
         )}
       </div>
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <Label htmlFor="password">{t("Senha")}</Label>
         <div className="relative">
           <Input
@@ -98,6 +99,7 @@ export function LoginForm({ next }: { next?: string }) {
             autoComplete="current-password"
             className="pr-12"
             aria-invalid={errors.password ? true : undefined}
+            aria-describedby={errors.password ? "password-error" : undefined}
             {...register("password")}
           />
           <button
@@ -112,7 +114,7 @@ export function LoginForm({ next }: { next?: string }) {
           </button>
         </div>
         {errors.password && (
-          <p className="text-xs text-destructive">{t(errors.password.message ?? "")}</p>
+          <p id="password-error" className="text-xs text-destructive">{t(errors.password.message ?? "")}</p>
         )}
       </div>
       {serverError && (
@@ -123,6 +125,7 @@ export function LoginForm({ next }: { next?: string }) {
           {serverError}
         </div>
       )}
+      {semResposta && <AvisoSemResposta />}
       <Button type="submit" className="w-full" disabled={isPending}>
         {isPending ? t("Entrando...") : t("Entrar")}
       </Button>

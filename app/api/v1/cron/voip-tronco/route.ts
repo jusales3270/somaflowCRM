@@ -23,7 +23,7 @@ import { audit } from "@/lib/audit";
 import { autorizaCron } from "@/lib/auth/cron-auth";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { lerTronco } from "@/lib/voip/tronco-da-organizacao";
+import { lerTronco } from "@/lib/voip/sincronizar-tronco";
 import {
   aplicarTronco,
   asteriskAlcancavel,
