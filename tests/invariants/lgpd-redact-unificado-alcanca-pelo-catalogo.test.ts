@@ -211,6 +211,10 @@ const DECISOES: Record<string, Decisao> = {
     caminho: "cascata",
     razao: "peer_phone e demais campos de gente viram resíduo; a chamada em si (duração, status, destino técnico) fica — 0235 tirou a tabela de fora da cascata e foi aqui que ela voltou.",
   },
+  prospecting_mailbox_messages: {
+    decidida: "manter",
+    razao: "9005: recibo sem dado de gente (hash do Message-ID, tipo e código da devolução). O TEXTO da resposta mora na tarefa, e o gatilho trg_resposta_esquece_contato_anonimizado o apaga na virada, achando a tarefa por esta linha.",
+  },
   prospecting_candidates: {
     decidida: "redigir",
     caminho: "cascata",

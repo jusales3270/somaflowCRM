@@ -9,7 +9,7 @@
  */
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { GOV_CONTACT_2, GOV_CONTACT_3, GOV_ORG, GOV_PIPELINE, GOV_STAGE, lastLine, seedGov, sql } from "./gov-helpers";
+import { GOV_CONTACT_2, GOV_CONTACT_3, GOV_MANAGER, GOV_ORG, GOV_PIPELINE, GOV_STAGE, lastLine, seedGov, sql } from "./gov-helpers";
 
 const id = (n: number) => `90050000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const OUTRA = id(900);
@@ -45,6 +45,12 @@ describe("retorno do e-mail (9005)", () => {
     for (const papel of ["anon", "authenticated"])
       for (const p of ["SELECT", "INSERT", "UPDATE", "DELETE"])
         expect(valor(`select has_table_privilege('${papel}','public.${tabela}','${p}');`), `${papel} ${p}`).toBe("f");
+    for (const org of [GOV_ORG, OUTRA])
+      expect(() =>
+        sql(`set role authenticated;
+          select set_config('request.jwt.claims', '{"sub":"${GOV_MANAGER}"}', false);
+          select count(*) from public.${tabela} where organization_id = '${org}';`),
+      ).toThrow(/permission denied/);
   });
   it.each(["public.fn_cadencia_parar_por_retorno(uuid, uuid, text)", "public.fn_placar_da_prospeccao(uuid, timestamptz, timestamptz)"])(
     "%s: só a service role",
@@ -85,7 +91,7 @@ describe("retorno do e-mail (9005)", () => {
 
   it("anonimizar apaga o texto da resposta na tarefa", () => {
     expect(valor(`select description from crm_tasks where id='${TAREFA_2}';`)).toBe("texto de quem respondeu");
-    sql(`update contacts set is_anonymized=true where id='${GOV_CONTACT_2}';`);
+    sql(`select public.fn_lgpd_cascade_redact_contact('${GOV_ORG}', '${GOV_CONTACT_2}', null);`);
     expect(valor(`select coalesce(description,'(apagado)') from crm_tasks where id='${TAREFA_2}';`)).toBe("(apagado)");
     // A tarefa sem vínculo com e-mail recebido não é deste gatilho.
     expect(valor(`select description from crm_tasks where id='${TAREFA_3}';`)).toBe("texto de outra pessoa");

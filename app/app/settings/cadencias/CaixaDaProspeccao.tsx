@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useTagDeIdioma } from "@/hooks/i18n/useLocaleDeData";
 import { useT } from "@/hooks/i18n/useT";
 import { apiClient } from "@/lib/api/client";
 import type { EstadoDaCaixa } from "@/lib/cadencias/caixa";
@@ -31,6 +32,7 @@ const VAZIO: Formulario = {
 
 export function CaixaDaProspeccao() {
   const t = useT();
+  const tag = useTagDeIdioma();
   const queryClient = useQueryClient();
   const chave = ["cadencias", "caixa"];
   const estado = useQuery({
@@ -105,7 +107,7 @@ export function CaixaDaProspeccao() {
                 </span>
               ) : lida_em ? (
                 <>
-                  {t("Última leitura:")} {new Date(lida_em).toLocaleString("pt-BR")}
+                  {t("Última leitura:")} {new Date(lida_em).toLocaleString(tag)}
                 </>
               ) : (
                 t("Conectada. A primeira leitura acontece em até 5 minutos.")
@@ -115,11 +117,11 @@ export function CaixaDaProspeccao() {
             <p className="text-sm text-text-muted">{t("Sem caixa, as cadências saem pelo e-mail do sistema e as respostas não são detectadas.")}</p>
           )}
           <div className="grid gap-3 sm:grid-cols-2">
-            {texto("endereco", t("Endereço de e-mail"), "contato@exemplo.com.br")}
+            {texto("endereco", t("Endereço de e-mail"), "contato@example.com")}
             {texto("nome_remetente", t("Nome que aparece para quem recebe"))}
-            {texto("smtp_host", t("Servidor de envio (SMTP)"), "smtp.exemplo.com.br")}
+            {texto("smtp_host", t("Servidor de envio (SMTP)"), "smtp.example.com")}
             {porta("smtp_port", t("Porta de envio"), [465, 587, 2525])}
-            {texto("imap_host", t("Servidor de leitura (IMAP)"), "imap.exemplo.com.br")}
+            {texto("imap_host", t("Servidor de leitura (IMAP)"), "imap.example.com")}
             {porta("imap_port", t("Porta de leitura"), [993, 143])}
             {texto("usuario", t("Usuário"))}
             <div className="flex flex-col gap-1.5">
