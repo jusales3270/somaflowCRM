@@ -59819,8 +59819,6 @@ create table if not exists public.prospecting_mailbox_messages (
   enrollment_id uuid,
   contact_id uuid references public.contacts(id) on delete set null,
   lead_id uuid references public.crm_leads(id) on delete set null,
-  -- A tarefa que leva o texto da resposta: a anonimização do contato limpa por aqui.
-  task_id uuid references public.crm_tasks(id) on delete set null,
   created_at timestamptz not null default now(),
   unique (organization_id, mensagem_hash)
 );
@@ -59944,23 +59942,6 @@ revoke all     on function public.fn_placar_da_prospeccao(uuid, timestamptz, tim
 revoke execute on function public.fn_placar_da_prospeccao(uuid, timestamptz, timestamptz) from anon;
 revoke execute on function public.fn_placar_da_prospeccao(uuid, timestamptz, timestamptz) from authenticated;
 grant  execute on function public.fn_placar_da_prospeccao(uuid, timestamptz, timestamptz) to service_role;
-
--- O texto da resposta mora na tarefa, e a cascata da LGPD não passa por `crm_tasks`.
-create or replace function public.fn_resposta_esquece_contato_anonimizado()
-returns trigger language plpgsql security definer
-set search_path = public, pg_temp as $$
-begin
-  update public.crm_tasks t set description = null, updated_at = now()
-    from public.prospecting_mailbox_messages m
-   where m.organization_id = new.organization_id and m.contact_id = new.id
-     and t.id = m.task_id and t.organization_id = new.organization_id;
-  return null;
-end $$;
-revoke execute on function public.fn_resposta_esquece_contato_anonimizado() from public, anon, authenticated, service_role;
-drop trigger if exists trg_resposta_esquece_contato_anonimizado on public.contacts;
-create trigger trg_resposta_esquece_contato_anonimizado after update of is_anonymized on public.contacts
-  for each row when (new.is_anonymized and not old.is_anonymized)
-  execute function public.fn_resposta_esquece_contato_anonimizado();
 
 -- 0804: null desliga LeadSubmitted causal em toda organizacao.
 -- Coluna propria evita que um escritor antigo de settings restaure o estado.

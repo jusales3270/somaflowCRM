@@ -4,7 +4,7 @@
  *
  * Só o que casa com uma cadência nossa deixa rastro no CRM. O resto da caixa não é gravado, não é marcado
  * como lido e não sai do lugar. O texto da resposta vai para a tarefa do negócio, que é onde alguém o lê, e
- * some com a anonimização do contato (gatilho da 9005); o recibo guarda só o hash do Message-ID.
+ * some com a anonimização do contato (gatilho da 0210); o recibo guarda só o hash do Message-ID.
  */
 import { createHash } from "node:crypto";
 
@@ -80,7 +80,7 @@ async function acharAlvo(admin: Admin, org: string, inscricao: string | null, em
   return data ? alvo(data as unknown as Linha) : null;
 }
 
-/** Grava o recibo e devolve o id; `null` = esta mensagem já foi tratada (a rodada anterior caiu antes de andar o cursor). */
+/** Grava o recibo; `false` = esta mensagem já foi tratada (a rodada anterior caiu antes de andar o cursor). */
 async function registrar(admin: Admin, org: string, chave: string, tipo: "resposta" | "devolucao", codigo: string | null, a: Alvo) {
   const { data, error } = await admin
     .from("prospecting_mailbox_messages")
@@ -98,7 +98,7 @@ async function registrar(admin: Admin, org: string, chave: string, tipo: "respos
     )
     .select("id");
   if (error) throw new Error(error.message);
-  return (data?.[0] as { id: string } | undefined)?.id ?? null;
+  return (data ?? []).length > 0;
 }
 
 export async function tratarMensagem(
@@ -131,8 +131,7 @@ export async function tratarMensagem(
     if (erroBloqueio) throw new Error(erroBloqueio.message);
   }
 
-  const recibo = await registrar(admin, org, chave, m.tipo, m.tipo === "devolucao" ? m.codigo : null, a);
-  if (!recibo) return null;
+  if (!(await registrar(admin, org, chave, m.tipo, m.tipo === "devolucao" ? m.codigo : null, a))) return null;
   if (m.tipo === "resposta") {
     const tarefa = await criarTarefaInterna(portaDaAplicacao(), {
       organizationId: org,
@@ -148,11 +147,6 @@ export async function tratarMensagem(
     });
     // A sequência já parou; a falta da tarefa não pode ser silenciosa, porque ninguém saberia da resposta.
     if (!tarefa.ok) logger.error("[cadencias] resposta sem tarefa", { organization_id: org, lead_id: a.lead_id, codigo: tarefa.codigo });
-    else {
-      // É por este vínculo que a anonimização do contato apaga o texto da tarefa.
-      const { error: erroVinculo } = await admin.from("prospecting_mailbox_messages").update({ task_id: tarefa.tarefa_id }).eq("organization_id", org).eq("id", recibo);
-      if (erroVinculo) throw new Error(erroVinculo.message);
-    }
   }
   void audit({
     action: "cadencia.retorno_recebido",

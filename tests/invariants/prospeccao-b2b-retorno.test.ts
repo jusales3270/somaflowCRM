@@ -3,7 +3,7 @@
  *
  *   1. As três tabelas novas e as duas funções só a service role alcança.
  *   2. Resposta para as sequências ATIVAS daquele contato, com o evento, e não mexe em outra empresa.
- *   3. Anonimizar o contato apaga o texto da resposta na tarefa, e só o dele.
+ *   3. Anonimizar o contato apaga o texto da resposta na tarefa (gatilho da 0210).
  *   4. O placar conta por EMPRESA, desconta devolução e reunião cancelada, e não mistura organizações.
  *   5. O decisor vencido que respondeu por e-mail não é anonimizado pelo prazo.
  */
@@ -19,7 +19,6 @@ const LEAD_3 = id(3);
 const INSCRICAO_2 = id(4);
 const INSCRICAO_3 = id(5);
 const TAREFA_2 = id(6);
-const TAREFA_3 = id(7);
 const valor = (q: string) => lastLine(sql(q));
 const hash = (letra: string) => letra.repeat(64);
 
@@ -36,8 +35,7 @@ beforeAll(() => {
       ('${INSCRICAO_2}','${GOV_ORG}','${CADENCIA}','${LEAD_2}','${GOV_CONTACT_2}','ativa',now(),2),
       ('${INSCRICAO_3}','${GOV_ORG}','${CADENCIA}','${LEAD_3}','${GOV_CONTACT_3}','ativa',now(),1);
     insert into crm_tasks (id, organization_id, title, description, lead_id, contact_id) values
-      ('${TAREFA_2}','${GOV_ORG}','Respondeu','texto de quem respondeu','${LEAD_2}','${GOV_CONTACT_2}'),
-      ('${TAREFA_3}','${GOV_ORG}','Outra','texto de outra pessoa','${LEAD_3}','${GOV_CONTACT_3}');`);
+      ('${TAREFA_2}','${GOV_ORG}','Respondeu','texto de quem respondeu','${LEAD_2}','${GOV_CONTACT_2}');`);
 });
 
 describe("retorno do e-mail (9005)", () => {
@@ -71,10 +69,10 @@ describe("retorno do e-mail (9005)", () => {
   });
 
   it("o placar conta por empresa, sem devolução, sem reunião cancelada e sem a outra organização", () => {
-    sql(`insert into prospecting_mailbox_messages (organization_id, mensagem_hash, tipo, contact_id, lead_id, task_id) values
-        ('${GOV_ORG}','${hash("a")}','resposta','${GOV_CONTACT_2}','${LEAD_2}','${TAREFA_2}'),
-        ('${GOV_ORG}','${hash("b")}','resposta','${GOV_CONTACT_2}','${LEAD_2}',null),
-        ('${GOV_ORG}','${hash("c")}','devolucao','${GOV_CONTACT_3}','${LEAD_3}',null);
+    sql(`insert into prospecting_mailbox_messages (organization_id, mensagem_hash, tipo, contact_id, lead_id) values
+        ('${GOV_ORG}','${hash("a")}','resposta','${GOV_CONTACT_2}','${LEAD_2}'),
+        ('${GOV_ORG}','${hash("b")}','resposta','${GOV_CONTACT_2}','${LEAD_2}'),
+        ('${GOV_ORG}','${hash("c")}','devolucao','${GOV_CONTACT_3}','${LEAD_3}');
       insert into prospecting_provider_costs (organization_id, provider, operacao, unidades, custo_brl_cents) values ('${GOV_ORG}','serper','sinais',1,55);`);
     const placar = (org: string) => JSON.parse(valor(`select public.fn_placar_da_prospeccao('${org}', now()-interval '1 day', now()+interval '1 day');`));
     expect(placar(GOV_ORG)).toMatchObject({ empresas: 2, com_email_enviado: 2, com_email_entregue: 1, responderam: 1, reunioes_marcadas: 0, reunioes_realizadas: 0 });
@@ -93,7 +91,5 @@ describe("retorno do e-mail (9005)", () => {
     expect(valor(`select description from crm_tasks where id='${TAREFA_2}';`)).toBe("texto de quem respondeu");
     sql(`select public.fn_lgpd_cascade_redact_contact('${GOV_ORG}', '${GOV_CONTACT_2}', null);`);
     expect(valor(`select coalesce(description,'(apagado)') from crm_tasks where id='${TAREFA_2}';`)).toBe("(apagado)");
-    // A tarefa sem vínculo com e-mail recebido não é deste gatilho.
-    expect(valor(`select description from crm_tasks where id='${TAREFA_3}';`)).toBe("texto de outra pessoa");
   });
 });

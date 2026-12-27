@@ -213,7 +213,7 @@ const DECISOES: Record<string, Decisao> = {
   },
   prospecting_mailbox_messages: {
     decidida: "manter",
-    razao: "9005: recibo sem dado de gente (hash do Message-ID, tipo e código da devolução). O TEXTO da resposta mora na tarefa, e o gatilho trg_resposta_esquece_contato_anonimizado o apaga na virada, achando a tarefa por esta linha.",
+    razao: "9005: recibo sem dado de gente (hash do Message-ID, tipo e código da devolução). O TEXTO da resposta mora na tarefa, que o gatilho da 0210 já apaga na virada.",
   },
   prospecting_candidates: {
     decidida: "redigir",
